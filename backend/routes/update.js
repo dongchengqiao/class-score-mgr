@@ -96,6 +96,42 @@ function compareVersion(a, b) {
   return 0;
 }
 
+/**
+ * 文件名中出现这些标记，说明是「桌面版（Electron）」产物而非常规服务器包
+ * （如 class-score-mgr-mac-1.0.6-arm64.zip / class-score-mgr-1.0.6-x64.zip）。
+ * 桌面包也是 zip，但解压出来是 App，绝不能用于覆盖服务器代码。
+ */
+const DESKTOP_TAG = /(?:^|[-_.])(x64|arm64|ia32|universal|win|win32|mac|macos|darwin|linux|desktop)(?:[-_.]|$)/i;
+
+/** 是否是 zip 附件 */
+function isZipAsset(asset) {
+  return !!asset && /\.zip$/i.test(asset.name || '');
+}
+
+/** 是否是「服务器版」安装包名（zip 且不含架构 / 平台标记） */
+function isServerZipName(name) {
+  if (!isZipAsset({ name })) return false;
+  return !DESKTOP_TAG.test(String(name).replace(/\.zip$/i, ''));
+}
+
+/**
+ * 在附件列表中挑选服务器版安装包（用于自动更新）
+ *   1) 精确匹配 class-score-mgr-<版本>.zip
+ *   2) 其余不含架构 / 平台标记的 zip 里取体积最小的（服务器包 ~1MB，桌面包 80MB+）
+ * 注意：不能用「取第一个 .zip」的写法 —— GitHub Release 的 assets 按文件名升序返回，
+ *       class-score-mgr-<ver>-arm64.zip 会排在 class-score-mgr-<ver>.zip 之前，
+ *       从而把 90MB 的 macOS 桌面包当成服务器包下载，更新必然失败。
+ * 找不到服务器包时返回 null（宁可报错，也不要拿桌面包去覆盖服务器代码）。
+ */
+function pickServerAsset(assets) {
+  const zips = (assets || []).filter(isZipAsset);
+  const exact = zips.find(a => /^class-score-mgr-[\d.]+\.zip$/i.test(a.name));
+  if (exact) return exact;
+  return zips
+    .filter(a => isServerZipName(a.name))
+    .sort((a, b) => (a.size || 0) - (b.size || 0))[0] || null;
+}
+
 /** 为下载地址生成 gh-proxy 加速地址 */
 function withProxy(url) {
   if (!url) return '';
@@ -290,7 +326,9 @@ function mapRelease(release, localVersion) {
     contentType: asset.content_type,
     downloadUrl: asset.browser_download_url,
     proxyUrl: withProxy(asset.browser_download_url),
-    downloadCount: asset.download_count
+    downloadCount: asset.download_count,
+    // 标记哪些附件可以被「一键自动更新」使用（服务器版 zip）
+    isServerPackage: isServerZipName(asset.name)
   }));
 
   return {
@@ -303,8 +341,8 @@ function mapRelease(release, localVersion) {
     prerelease: !!release.prerelease,
     draft: !!release.draft,
     assets,
-    // 主下载包（优先取 zip）
-    primaryAsset: assets.find(a => /\.zip$/i.test(a.name)) || assets[0] || null,
+    // 服务器版安装包（zip；自动更新使用的就是这个）
+    primaryAsset: pickServerAsset(assets) || assets[0] || null,
     localVersion,
     hasUpdate: compareVersion(version, localVersion) > 0,
     repo: REPO,
@@ -389,6 +427,16 @@ router.post('/apply', async (req, res) => {
   if (applying) {
     return res.status(409).json({ success: false, error: '已有更新正在进行，请稍候' });
   }
+
+  // 桌面版（Electron）由内置 electron-updater 更新整个 App，
+  // 不能用服务器版 zip 覆盖 asar 内的运行时目录，否则会破坏安装包。
+  if (process.env.CSM_DESKTOP === '1') {
+    return res.status(400).json({
+      success: false,
+      error: '桌面版请使用 App 菜单「帮助 → 检查更新」升级，不要用服务器版安装包覆盖'
+    });
+  }
+
   applying = true;
 
   const useProxy = !!(req.body && req.body.useProxy);
@@ -401,11 +449,21 @@ router.post('/apply', async (req, res) => {
     // 1. 获取最新发行版信息（强制刷新）
     const { data } = await getLatestRelease(true, useProxy);
 
-    // 2. 选择安装包（优先 zip）
+    // 2. 选择安装包（服务器版 zip）
     const assets = data.assets || [];
-    const asset = assetName
-      ? assets.find(a => a.name === assetName)
-      : (assets.find(a => /\.zip$/i.test(a.name)) || assets[0]);
+    // 前端显式指定了附件名时按其指定；但桌面包（含 x64/arm64/mac/win 等标记）一律拒绝，
+    // 否则会下载 90MB 的 App 包覆盖到服务器目录，解压后无程序文件，更新必然失败。
+    let asset = null;
+    if (assetName) {
+      asset = assets.find(a => a.name === assetName) || null;
+      if (asset && !isServerZipName(asset.name)) {
+        return res.status(400).json({
+          success: false,
+          error: `「${asset.name}」不是服务器版安装包（请选择 class-score-mgr-<版本>.zip）`
+        });
+      }
+    }
+    if (!asset) asset = pickServerAsset(assets);
     if (!asset) {
       return res.status(400).json({ success: false, error: '该发行版没有可安装的安装包' });
     }
@@ -446,6 +504,20 @@ router.post('/apply', async (req, res) => {
     const files = collectFiles(srcRoot);
     if (!files.length) {
       throw new Error('安装包内容为空或结构异常');
+    }
+
+    // 4.1 结构校验：确认这是服务器版安装包，而不是桌面版（Electron）产出的 zip。
+    //     桌面包解压后是 .app / .exe 与 resources/app.asar，不含 backend/server.js，
+    //     若被误当作服务器包覆盖上去，目录里根本不会出现新的程序文件，
+    //     服务重启后仍是旧版本 —— 这正是「1.0.4 无法更新到 1.0.5」的真实原因。
+    const looksLikeServer =
+      files.some(f => f.relPath === 'backend/server.js') ||
+      files.some(f => f.relPath === 'server.js' || f.relPath === 'app.js');
+    if (!looksLikeServer) {
+      const sample = files.slice(0, 5).map(f => f.relPath).join('、');
+      throw new Error(
+        `安装包结构异常（未找到 backend/server.js，疑似桌面版或其他压缩包）：${sample || '无文件'}`
+      );
     }
 
     // 5. 记录旧版本与旧依赖（判断是否需要重装依赖）
@@ -577,3 +649,5 @@ router.get('/status', (req, res) => {
 });
 
 module.exports = router;
+// 供测试脚本复用（不影响路由行为）
+module.exports.__selectors = { isServerZipName, isZipAsset, pickServerAsset, findSourceRoot, collectFiles };

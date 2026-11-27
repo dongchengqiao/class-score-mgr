@@ -1,12 +1,16 @@
 // ============================================================
 // 班级积分管理 · 桌面版主进程（Electron）
 //
-// 两种运行模式：
-//   1. 离线模式：App 内部直接启动后端服务（数据保存在本机 App 数据目录）
-//   2. 连接模式：不启动后端，窗口直接连到已有的服务器地址
+// 两种运行方式：
+//   1. 离线模式：App 内部启动后端服务，数据保存在本机 App 数据目录
+//   2. 连接模式：同样启动本机「外壳服务」提供界面，但把
+//      /api、/uploads、/ws 转发到教室里已有的服务器
 //
-// 首次启动会展示模式选择页（connect.html），选择后记住配置，
-// 以后可直接进入，也可通过菜单「文件 → 切换运行模式」重新选择。
+// 两种模式都加载本机地址，因此界面始终与 App 版本一致，
+// 且切换运行方式无需重启 App（只切换代理目标）。
+//
+// 首次启动会展示运行方式选择页（connect.html），选择后记住配置，
+// 以后可直接进入，也可通过菜单「运行方式 → 切换运行方式」重新选择。
 // ============================================================
 const { app, BrowserWindow, Menu, dialog, shell, ipcMain } = require('electron');
 const path = require('path');
@@ -40,7 +44,9 @@ function readConfig() {
   try {
     const raw = fs.readFileSync(CONFIG_FILE, 'utf-8');
     const cfg = JSON.parse(raw);
-    if (cfg && (cfg.mode === 'offline' || cfg.mode === 'remote')) return cfg;
+    if (!cfg || typeof cfg !== 'object') return null;
+    if (!Array.isArray(cfg.servers)) cfg.servers = [];
+    if (cfg.mode === 'offline' || cfg.mode === 'remote') return cfg;
   } catch { /* 首次启动没有配置文件 */ }
   return null;
 }
@@ -53,6 +59,40 @@ function writeConfig(cfg) {
   } catch (err) {
     console.error('保存桌面版配置失败:', err.message);
   }
+}
+
+/** 生成一个不重复的服务器 id */
+function nextServerId(servers) {
+  let n = 1;
+  const used = new Set((servers || []).map(s => s.id));
+  while (used.has(`s${n}`)) n++;
+  return `s${n}`;
+}
+
+/** 新增或更新服务器条目（同 url 视为同一条） */
+function upsertServer({ id, name, url }) {
+  const cfg = readConfig() || { servers: [] };
+  const servers = cfg.servers || [];
+  let entry = id ? servers.find(s => s.id === id) : servers.find(s => s.url === url);
+  if (entry) {
+    entry.name = name || entry.name;
+    entry.url = url;
+  } else {
+    entry = { id: nextServerId(servers), name: name || url, url };
+    servers.push(entry);
+  }
+  cfg.servers = servers;
+  writeConfig(cfg);
+  return entry;
+}
+
+/** 删除服务器条目 */
+function removeServer(id) {
+  const cfg = readConfig() || { servers: [] };
+  cfg.servers = (cfg.servers || []).filter(s => s.id !== id);
+  if (cfg.activeServerId === id) cfg.activeServerId = null;
+  writeConfig(cfg);
+  return cfg.servers;
 }
 
 /** 检查端口是否可用 */
@@ -93,6 +133,7 @@ function localUrl(port) {
 /**
  * 启动内嵌后端服务（在当前主进程中运行）
  * 数据目录放在 userData 下，保证打包后依然可写。
+ * 连接模式下同样启动本机服务：它只提供界面，接口转发到远程服务器。
  */
 async function startLocalServer() {
   if (serverStarted) return localPort;
@@ -109,7 +150,18 @@ async function startLocalServer() {
   process.env.CSM_UPLOADS_DIR = path.join(dataDir, 'uploads');
   process.env.CSM_APP_ROOT = APP_DIR;
   process.env.CSM_DESKTOP = '1';
+  process.env.CSM_CONFIG_FILE = CONFIG_FILE;
   process.env.PORT = String(localPort);
+
+  // 连接模式：启动时就把代理目标指向远程服务器
+  const cfg = readConfig();
+  if (cfg && cfg.mode === 'remote') {
+    const url = resolveRemoteUrl(cfg);
+    if (url) process.env.CSM_REMOTE_URL = url;
+    else delete process.env.CSM_REMOTE_URL;
+  } else {
+    delete process.env.CSM_REMOTE_URL;
+  }
 
   // 服务原地重启（切换端口）后，把窗口指向新端口
   global.__CSM_DESKTOP_ON_RESTART = port => {
@@ -199,10 +251,70 @@ function createWindow() {
   return win;
 }
 
+/** 从配置里解析出远程服务器地址（优先 activeServerId，其次 serverUrl） */
+function resolveRemoteUrl(cfg) {
+  if (!cfg) return null;
+  const servers = cfg.servers || [];
+  if (cfg.activeServerId) {
+    const found = servers.find(s => s.id === cfg.activeServerId);
+    if (found) return normalizeServerUrl(found.url);
+  }
+  if (cfg.serverUrl) return normalizeServerUrl(cfg.serverUrl);
+  if (servers.length) return normalizeServerUrl(servers[0].url);
+  return null;
+}
+
+/** 取得后端进程内的远程代理模块（后端与主进程同进程，可直接 require） */
+function getProxy() {
+  try {
+    return require(path.join(APP_DIR, 'backend', 'lib', 'remote-proxy'));
+  } catch (err) {
+    console.error('加载远程代理模块失败:', err.message);
+    return null;
+  }
+}
+
+/**
+ * 应用运行方式（运行时切换，无需重启 App）
+ * @param {{mode:'offline'|'remote', serverId?:string, serverUrl?:string}} cfg
+ */
+async function applyMode(cfg) {
+  const win = mainWindow;
+  if (!win) return { ok: false, error: '窗口不存在' };
+
+  const port = await startLocalServer();
+  const proxy = getProxy();
+  if (!proxy) return { ok: false, error: '远程代理模块不可用' };
+
+  if (cfg.mode === 'remote') {
+    let url = cfg.serverUrl ? normalizeServerUrl(cfg.serverUrl) : null;
+    if (!url && cfg.serverId) {
+      const found = (readConfig()?.servers || []).find(s => s.id === cfg.serverId);
+      if (found) url = normalizeServerUrl(found.url);
+    }
+    if (!url) return { ok: false, error: '服务器地址无效' };
+
+    const healthy = await proxy.checkHealth(url);
+    if (!healthy) return { ok: false, error: `无法连接 ${url}，请检查地址与服务状态` };
+
+    proxy.setTarget(url);
+    currentMode = 'remote';
+    win.setTitle(`班级积分管理（${url}）`);
+  } else {
+    proxy.setTarget(null);
+    currentMode = 'offline';
+    win.setTitle('班级积分管理（离线）');
+  }
+
+  // 重新加载页面，让前端按新的数据源重新拉取
+  await loadWithRetry(win, localUrl(port));
+  return { ok: true, mode: currentMode };
+}
+
 /** 展示模式选择页 */
 async function showChooser(win) {
   showingChooser = true;
-  currentMode = null;
+  // 注意：不清空 currentMode，否则菜单里的「运行方式」单选状态会丢失
   try {
     await win.loadFile(path.join(__dirname, 'connect.html'));
   } catch (err) {
@@ -212,24 +324,32 @@ async function showChooser(win) {
   showingChooser = false;
 }
 
-/** 按配置进入主界面 */
+/**
+ * 按配置进入主界面
+ * 两种模式都加载本机地址：离线模式数据在本机，连接模式接口转发到远程。
+ */
 async function enterMode(win, cfg) {
   currentMode = cfg.mode;
-  if (cfg.mode === 'offline') {
+  const port = await startLocalServer();
+
+  // 服务可能早已启动（例如从选择页返回），这里再同步一次代理目标
+  const proxy = getProxy();
+  if (cfg.mode === 'remote') {
+    const url = resolveRemoteUrl(cfg);
+    if (!url) return { ok: false, error: '服务器地址无效' };
+    if (proxy) proxy.setTarget(url);
+    win.setTitle(`班级积分管理（${url}）`);
+  } else {
+    if (proxy) proxy.setTarget(null);
     win.setTitle('班级积分管理（离线）');
-    const port = await startLocalServer();
-    const ok = await loadWithRetry(win, localUrl(port));
-    if (!ok) {
-      dialog.showErrorBox('无法打开页面', '内置服务未能及时就绪，请尝试切换运行模式或重启 App。');
-    }
-    return { ok: true, mode: 'offline', url: localUrl(port) };
   }
 
-  const url = normalizeServerUrl(cfg.serverUrl);
-  if (!url) return { ok: false, error: '服务器地址无效' };
-  win.setTitle('班级积分管理');
-  await loadWithRetry(win, url + '/');
-  return { ok: true, mode: 'remote', url };
+  const ok = await loadWithRetry(win, localUrl(port));
+  if (!ok) {
+    dialog.showErrorBox('无法打开页面', '内置服务未能及时就绪，请尝试切换运行方式或重启 App。');
+    return { ok: false, error: '内置服务未就绪' };
+  }
+  return { ok: true, mode: cfg.mode, url: localUrl(port) };
 }
 
 // ============================================================
@@ -341,6 +461,33 @@ async function checkUpdate() {
 // ============================================================
 // 菜单
 // ============================================================
+
+/** 生成「运行方式」菜单里的服务器条目 */
+function buildServerItems() {
+  const cfg = readConfig() || { servers: [] };
+  const servers = cfg.servers || [];
+  if (!servers.length) {
+    return [{ label: '（还没有添加服务器）', enabled: false }];
+  }
+  return servers.map(s => ({
+    label: `${s.name || s.url}${s.url && s.name && s.name !== s.url ? `（${s.url}）` : ''}`,
+    type: 'radio',
+    checked: currentMode === 'remote' && cfg.activeServerId === s.id,
+    click: async () => {
+      const win = mainWindow;
+      if (!win) return;
+      const next = readConfig() || { servers: [] };
+      next.mode = 'remote';
+      next.activeServerId = s.id;
+      next.serverUrl = s.url;
+      writeConfig(next);
+      const res = await applyMode({ mode: 'remote', serverId: s.id });
+      if (!res.ok) dialog.showErrorBox('切换失败', res.error || '未知错误');
+      buildMenu();
+    }
+  }));
+}
+
 function buildMenu() {
   const isMac = process.platform === 'darwin';
   const template = [];
@@ -363,34 +510,55 @@ function buildMenu() {
   }
 
   template.push({
-    label: '文件',
+    label: '运行方式',
     submenu: [
       {
-        label: '切换运行方式…',
-        accelerator: 'CmdOrCtrl+Shift+M',
+        label: '离线模式（本机数据）',
+        type: 'radio',
+        checked: currentMode !== 'remote',
         click: async () => {
           const win = mainWindow;
           if (!win) return;
-          const { response } = await dialog.showMessageBox(win, {
-            type: 'question',
-            title: '切换运行方式',
-            message: '要切换到哪种运行方式？',
-            detail: '离线模式使用本机数据；连接模式需要输入已有服务器的地址。',
-            buttons: ['离线模式', '连接已有服务器', '取消'],
-            defaultId: 2,
-            cancelId: 2
-          });
-          if (response === 2) return;
-          if (response === 0) {
-            writeConfig({ mode: 'offline' });
-            await enterMode(win, { mode: 'offline' });
-          } else {
-            await showChooser(win);
-          }
+          const cfg = readConfig() || { servers: [] };
+          cfg.mode = 'offline';
+          cfg.activeServerId = null;
+          writeConfig(cfg);
+          const res = await applyMode({ mode: 'offline' });
+          if (!res.ok) dialog.showErrorBox('切换失败', res.error || '未知错误');
+          buildMenu();
         }
       },
       { type: 'separator' },
-      isMac ? { role: 'close', label: '关闭窗口' } : { role: 'quit', label: '退出' }
+      ...buildServerItems(),
+      { type: 'separator' },
+      {
+        label: '添加服务器…',
+        click: async () => {
+          const win = mainWindow;
+          if (!win) return;
+          const { response, checkboxChecked } = await dialog.showMessageBox(win, {
+            type: 'question',
+            title: '添加服务器',
+            message: '要添加一个服务器地址吗？',
+            detail: '添加后可在「运行方式」菜单里一键切换。',
+            buttons: ['添加', '取消'],
+            defaultId: 0,
+            cancelId: 1
+          });
+          if (response !== 0) return;
+          await showChooser(win);
+        }
+      },
+      {
+        label: '管理服务器…',
+        click: () => showChooser(mainWindow)
+      },
+      { type: 'separator' },
+      {
+        label: '切换运行方式…',
+        accelerator: 'CmdOrCtrl+Shift+M',
+        click: () => showChooser(mainWindow)
+      }
     ]
   });
 
@@ -451,21 +619,59 @@ function registerIpc() {
     version: app.getVersion(),
     platform: process.platform,
     packaged: app.isPackaged,
-    dataDir: path.join(app.getPath('userData'), 'data')
+    dataDir: path.join(app.getPath('userData'), 'data'),
+    mode: currentMode
   }));
 
   ipcMain.handle('desktop:start-offline', async () => {
     if (!mainWindow) return { ok: false, error: '窗口不存在' };
-    writeConfig({ mode: 'offline' });
-    return enterMode(mainWindow, { mode: 'offline' });
+    const cfg = readConfig() || { servers: [] };
+    cfg.mode = 'offline';
+    cfg.activeServerId = null;
+    writeConfig(cfg);
+    const res = await applyMode({ mode: 'offline' });
+    buildMenu();
+    return res;
   });
 
-  ipcMain.handle('desktop:connect-remote', async (_e, serverUrl) => {
+  ipcMain.handle('desktop:connect-remote', async (_e, payload) => {
     if (!mainWindow) return { ok: false, error: '窗口不存在' };
-    const url = normalizeServerUrl(serverUrl);
+    // 兼容旧调用：直接传地址字符串
+    const input = typeof payload === 'string' ? { serverUrl: payload } : (payload || {});
+    const url = normalizeServerUrl(input.serverUrl);
     if (!url) return { ok: false, error: '请填写形如 http://192.168.1.10:4000 的地址' };
-    writeConfig({ mode: 'remote', serverUrl: url });
-    return enterMode(mainWindow, { mode: 'remote', serverUrl: url });
+
+    // 记住这个服务器，方便下次一键切换
+    const entry = upsertServer({ id: input.serverId || null, name: input.name || url, url });
+    const cfg = readConfig() || { servers: [] };
+    cfg.mode = 'remote';
+    cfg.activeServerId = entry.id;
+    cfg.serverUrl = url;
+    writeConfig(cfg);
+
+    const res = await applyMode({ mode: 'remote', serverUrl: url });
+    buildMenu();
+    return res;
+  });
+
+  ipcMain.handle('desktop:list-servers', () => {
+    const cfg = readConfig() || { servers: [] };
+    return { servers: cfg.servers || [], activeServerId: cfg.activeServerId || null, mode: currentMode };
+  });
+
+  ipcMain.handle('desktop:add-server', (_e, payload) => {
+    const input = payload || {};
+    const url = normalizeServerUrl(input.url);
+    if (!url) return { ok: false, error: '服务器地址无效' };
+    const entry = upsertServer({ id: input.id || null, name: input.name || url, url });
+    buildMenu();
+    return { ok: true, server: entry, servers: (readConfig() || {}).servers || [] };
+  });
+
+  ipcMain.handle('desktop:remove-server', (_e, id) => {
+    const servers = removeServer(id);
+    buildMenu();
+    return { ok: true, servers };
   });
 
   ipcMain.handle('desktop:switch-mode', async () => {

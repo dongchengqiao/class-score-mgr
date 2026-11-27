@@ -52,6 +52,8 @@ npm start
 │   │   ├── realtime.js       # WebSocket 实时推送（/ws，心跳 + 写操作广播）
 │   │   ├── runtime.js        # 重启逻辑（Web 版重启进程 / 桌面版原地重启）
 │   │   ├── setup-state.js    # 初始化状态（needsSetup / 版本 / 数据目录）
+│   │   ├── remote-proxy.js   # 桌面版连接模式：/api、/uploads 转发到远程服务器
+│   │   ├── desktop-config.js # 桌面版运行方式配置（模式 + 服务器列表）
 │   │   └── log-tee.js        # 终端输出与日志文件同步
 │   ├── middleware/
 │   │   └── auth.js           # JWT 认证中间件（admin/user/guest 三角色）
@@ -64,6 +66,7 @@ npm start
 │   │   ├── data.js           # 数据导入导出 / Excel 报表
 │   │   ├── morning-reading.js# 早读加分
 │   │   ├── setup.js          # 初始化向导 + 向导页数据导入
+│   │   ├── desktop.js        # 桌面版运行方式接口（仅桌面版可用）
 │   │   └── admin.js          # 统计 / 设置 / 端口 / 运行日志
 ├── data/                     # 数据目录（项目根目录，已被 .gitignore 忽略，不纳入版本管理）
 │   ├── config.json           # 设置（settings）+ 自增序列（_sequences）
@@ -91,9 +94,9 @@ npm start
 │   │   └── ui.js / features.js
 │   └── uploads/              # 头像上传目录
 ├── electron/                 # 桌面版（Electron）
-│   ├── main.js               # 主进程：启动内置服务 / 连接服务器 / 自动更新 / 菜单
+│   ├── main.js               # 主进程：启动内置服务 / 切换运行方式 / 自动更新 / 菜单
 │   ├── preload.js            # 预加载脚本（contextBridge 暴露 desktop API）
-│   ├── connect.html          # 「选择运行方式」页面（离线 / 连接已有服务器）
+│   ├── connect.html          # 「选择运行方式」页面（离线 / 连接服务器 / 服务器列表）
 │   ├── electron-builder.yml  # 打包配置（Win x64+ARM 安装包/单文件、macOS x64+ARM）
 │   └── stage/                # 打包用临时目录（由脚本生成，已 .gitignore）
 ├── scripts/
@@ -221,15 +224,31 @@ npm run desktop:dist:win  # 打包 Windows（x64 + arm64）
 
 桌面版首次启动会显示「选择运行方式」页面：
 
-| 模式 | 说明 |
+| 运行方式 | 说明 |
 |------|------|
-| **离线使用** | App 自带内置服务，数据保存在系统应用数据目录，无需安装 Node.js 或单独服务器 |
-| **连接已有服务器** | 填写已有服务地址（如 `http://192.168.1.10:4000`）作为客户端使用，与网页版共享同一份数据 |
+| **离线模式** | App 自带内置服务，数据保存在系统应用数据目录，无需安装 Node.js 或单独服务器 |
+| **连接模式** | 填写已有服务器地址（如 `http://192.168.1.10:4000`）作为客户端使用，与网页版共享同一份数据 |
 
-- 运行中可通过菜单 **文件 → 切换运行方式**（`Cmd/Ctrl + Shift + M`）随时切换模式。
-- 离线模式下可在管理后台修改端口，服务会在 **同一进程内原地重启**，窗口自动跳转新端口，App 不会退出。
+- **连接模式的实现方式**：App 依然在本机启动内置服务提供界面，只把 `/api/**`、`/uploads/**` 与 `/ws` 转发到远程服务器。因此界面与接口始终同源（无跨域问题、登录状态与实时推送都正常），界面版本也始终与 App 一致。
+- **可保存多个服务器**：菜单 **运行方式** 下会列出所有已保存的服务器，点击即可切换；「添加服务器…」「管理服务器…」可新增或删除。切换**无需重启 App**，只切换转发目标并重新加载页面。
+- 服务器地址可省略协议与端口（`192.168.1.10` → `http://192.168.1.10:4000`）；连接失败会自动回滚到原来的运行方式。
+- 运行中可通过菜单 **运行方式 → 切换运行方式**（`Cmd/Ctrl + Shift + M`）重新打开选择页。
+- 离线模式下可在管理后台修改端口，服务会在 **同一进程内原地重启**，窗口自动跳转新端口，App 不会退出；**连接模式下端口属于远程服务器，管理后台会禁用该设置**。
 - **自动更新**：内置 `electron-updater`，菜单「帮助 → 检查更新」或启动后静默检查，下载完成后可立即安装。
 - 默认端口若被占用，会自动向后寻找空闲端口。
+
+### 桌面版运行方式接口
+
+仅桌面版可用（网页版访问返回 404）：
+
+| 接口 | 说明 |
+|------|------|
+| `GET /api/desktop/mode` | 当前运行方式、转发目标、已保存服务器列表、版本 |
+| `POST /api/desktop/mode` | 切换运行方式（`{mode:'offline'}` 或 `{mode:'remote', serverId\|serverUrl}`） |
+| `POST /api/desktop/servers` | 新增 / 更新服务器条目（`{name, url}`） |
+| `DELETE /api/desktop/servers/:id` | 删除服务器条目 |
+
+桌面版可用环境变量：`CSM_DATA_DIR`、`CSM_LOG_DIR`、`CSM_UPLOADS_DIR`、`CSM_APP_ROOT`、`CSM_DESKTOP`、`CSM_CONFIG_FILE`、`CSM_REMOTE_URL`。
 
 ### 更新包与架构
 
@@ -237,9 +256,19 @@ Release 中的桌面版产物按架构命名，`electron-updater` 会按当前�
 
 | 产物 | 用途 |
 |------|------|
+| `class-score-mgr-<版本>.zip` | **服务器版**安装包（管理后台「一键自动更新」只认这一个） |
 | `*-x64-setup.exe` / `*-arm64-setup.exe` | 分架构安装包，自动更新实际下载的文件 |
 | `*-x64-portable.exe` / `*-arm64-portable.exe` | 分架构免安装单文件版（手动下载用） |
-| `*-x64.dmg` / `*-arm64.dmg`、`*-x64.zip` / `*-arm64.zip` | macOS 分架构产物（zip 为自动更新用） |
+| `*-mac-<版本>-x64.dmg` / `*-mac-<版本>-arm64.dmg`、`*-mac-<版本>-x64.zip` / `*-mac-<版本>-arm64.zip` | macOS 分架构产物（zip 为桌面版自动更新用） |
+
+> ⚠️ **服务器包必须与 macOS 产物的文件名可区分。** GitHub 的 `releases.assets` 按**文件名
+字典序**返回，而 `-` 排在 `.` 之前，因此 macOS 产物若沿用 `class-score-mgr-<版本>-<架构>.zip`
+命名，就会排在服务器包 `class-score-mgr-<版本>.zip` **之前**。旧版（≤1.0.5）的更新逻辑是「取
+第一个 zip」，于是把 90MB 的桌面版 App 包当成服务器包下载，解压后没有 `backend/server.js`，
+更新静默失败（**1.0.4 无法升级到 1.0.5 的根因**）。为此 macOS 产物统一加 `mac` 前缀
+（`mac.artifactName`），保证任何版本（含尚未升级的旧部署）都能选到正确的服务器包；服务端与
+前端的选择逻辑也改为「精确匹配 `class-score-mgr-<版本>.zip` → 排除含架构/平台标记的 zip →
+体积最小的 zip」，并在解压后校验是否存在 `backend/server.js`，结构不符直接报错而不再覆盖文件。
 
 > `electron-builder` 一次构建两种架构时会额外产生文件名**不带架构后缀**的合并安装包（`*-setup.exe` / `*-portable.exe`，约 164MB）。CI 与本地 `npm run dist:win` 构建结束后会执行 `scripts/prune-windows-artifacts.js` 将其删除，并同步精简 `latest.yml`（`files` 只保留分架构条目、顶层 `path`/`sha512` 指向第一个分架构包），因此 Release 不再包含冗余大包。
 

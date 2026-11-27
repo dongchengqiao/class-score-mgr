@@ -20,9 +20,11 @@ const morningReadingRouter = require('./routes/morning-reading');
 const adminRouter = require('./routes/admin');
 const updateRouter = require('./routes/update');
 const setupRouter = require('./routes/setup');
+const desktopRouter = require('./routes/desktop');
 const runtime = require('./lib/runtime');
 const logger = require('./lib/logger');
 const realtime = require('./lib/realtime');
+const remoteProxy = require('./lib/remote-proxy');
 const DB = require('./json-db');
 const { authenticate, requireAdmin } = require('./middleware/auth');
 
@@ -51,6 +53,17 @@ app.set('trust proxy', true);
 // CORS - 允许前后端分离开发
 app.use(cors());
 
+// ============================================================
+// 远程代理（桌面版「连接已有服务器」模式）
+//   必须在 express.json() 之前：请求体要原样管道转发给远程服务器，
+//   一旦被 body-parser 消费，转发过去就没有内容了。
+// ============================================================
+if (process.env.CSM_REMOTE_URL) {
+  const origin = remoteProxy.setTarget(process.env.CSM_REMOTE_URL);
+  if (origin) console.log(`🔗 连接模式：接口转发至 ${origin}`);
+}
+app.use(remoteProxy.middleware());
+
 // 解析 JSON 请求体 (限制 50MB 以支持 base64 图片)
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
@@ -68,6 +81,8 @@ app.use(realtime.broadcastMiddleware);
 // 未完成初始化时，所有业务页面重定向到 /setup.html
 // 必须放在 express.static 之前，否则已存在的静态文件会直接返回
 app.use((req, res, next) => {
+  // 连接模式：界面由本机提供、数据在远程服务器，本机数据目录是否为空无关紧要
+  if (remoteProxy.isEnabled()) return next();
   if (!setupState.needsSetup()) return next();
   if (req.method !== 'GET' && req.method !== 'HEAD') return next();
   const urlPath = req.path;
@@ -101,6 +116,8 @@ if (process.env.CSM_UPLOADS_DIR) {
 app.use('/api/auth', authRouter);
 // 初始化向导（公开）
 app.use('/api/setup', setupRouter);
+// 桌面版运行方式（仅桌面版可用，内部自带守卫）
+app.use('/api/desktop', desktopRouter);
 
 // 健康检查
 app.get('/api/health', (req, res) => {

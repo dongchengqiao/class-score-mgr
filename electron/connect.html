@@ -8,252 +8,644 @@
         content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
   <title>选择运行方式 · 班级积分管理</title>
   <style>
+    /* ============================================================
+       视觉规范对齐 public/login.html
+       登录页用 css/style.css + theme-vibrant，并在页内追加
+       `body.login-page` / `.login-container` / `.login-card` 等专属样式。
+       本页由 file:// 加载（打包后在 asar 内），不引用外部 CSS，
+       因此把登录页的变量与组件样式原样内联复刻一份。
+       ============================================================ */
     :root {
-      --primary: #ff6b6b;
-      --accent: #4ecdc4;
-      --accent2: #26a69a;
-      --text: #2c3e50;
-      --text-light: #7f8c8d;
-      --bg: #f6f7fb;
-      --card: #ffffff;
-      --border: #e6e9f0;
+      /* 基础色板：与 style.css :root 一致 */
+      --primary: #FF2B54;
+      --secondary: #4FC2F8;
+      --accent1: #FFD639;
+      --accent2: #26D07C;
+      --accent3: #AD4CFF;
+      --primary-soft: #FF7A96;
+      --secondary-soft: #8AD9FF;
+      --accent1-soft: #FFE57A;
+      --accent2-soft: #72E8B0;
+      --accent3-soft: #C58BFF;
+      --white: #FFFFFF;
+      --light: #F4F8FD;
+      --border: #E1E8F2;
+      --text: #2D3748;
+      --text-light: #718096;
+      /* 登录页会带兜底值的变量（style.css 未定义，取其页内 fallback） */
+      --card-bg: #fff;
+      --input-bg: #f8f9fa;
+      --text-secondary: #555;
+      --font-main: 'Nunito', 'Noto Sans SC', -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      --font-heading: 'Quicksand', 'Nunito', 'Noto Sans SC', -apple-system, 'PingFang SC', sans-serif;
+      --radius-sm: 8px;
       --radius: 16px;
+      --radius-lg: 24px;
+      --radius-full: 1000px;
     }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    /* 活力主题（login.html 的 body 同时使用 theme-vibrant） */
+    .theme-vibrant {
+      --primary: #FF5714;
+      --secondary: #01C3FF;
+      --accent1: #FFCE00;
+      --accent2: #00E377;
+      --accent3: #CE3BFF;
+    }
+
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
     body {
-      font-family: -apple-system, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
-      background: var(--bg);
+      font-family: var(--font-main);
       color: var(--text);
+      line-height: 1.6;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+    input { -webkit-user-select: text; user-select: text; }
+
+    /* ======= 登录页专属样式（逐条复刻 login.html） ======= */
+    body.login-page {
       min-height: 100vh;
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 32px 20px;
-      -webkit-user-select: none;
-      user-select: none;
+      background: #fff;
+      margin: 0;
+      padding: 24px 0 60px;
     }
-    .wrap { width: 100%; max-width: 880px; }
-    .head { text-align: center; margin-bottom: 28px; }
-    .logo {
-      width: 72px; height: 72px; margin: 0 auto 14px;
-      border-radius: 20px;
-      background: linear-gradient(135deg, var(--primary), var(--accent));
-      display: flex; align-items: center; justify-content: center;
-      font-size: 34px;
-      box-shadow: 0 10px 26px rgba(255, 107, 107, .28);
+    .login-container {
+      position: relative;
+      z-index: 1;
+      width: 100%;
+      /* 本页信息量比 login.html 多（模式说明 + 数据目录 + 服务器地址），加宽卡片 */
+      max-width: 720px;
+      padding: 20px;
+      animation: fadeInUp 0.5s ease;
     }
-    h1 { font-size: 24px; font-weight: 700; letter-spacing: .5px; }
-    .sub { margin-top: 8px; font-size: 14px; color: var(--text-light); line-height: 1.7; }
-
-    .cards { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
-    .card {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 24px;
-      display: flex;
-      flex-direction: column;
-      transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease;
+    @keyframes fadeInUp {
+      from { opacity: 0; transform: translateY(30px); }
+      to { opacity: 1; transform: translateY(0); }
     }
-    .card:hover { transform: translateY(-3px); box-shadow: 0 14px 30px rgba(44, 62, 80, .1); border-color: #d6dce8; }
-    .card-ico {
-      width: 46px; height: 46px; border-radius: 14px;
-      display: flex; align-items: center; justify-content: center;
-      font-size: 22px; margin-bottom: 14px;
+    .login-card {
+      background: var(--card-bg, #fff);
+      border-radius: 24px;
+      padding: 40px 36px 36px;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.15);
+      text-align: center;
     }
-    .card-ico.off { background: rgba(78, 205, 196, .16); color: var(--accent2); }
-    .card-ico.rem { background: rgba(255, 107, 107, .14); color: var(--primary); }
-    .card h2 { font-size: 17px; font-weight: 700; margin-bottom: 8px; }
-    .card p { font-size: 13px; line-height: 1.75; color: var(--text-light); flex: 1; }
-    .card .note {
-      margin-top: 12px; font-size: 12px; color: var(--text-light);
-      background: #f8f9fc; border-radius: 10px; padding: 8px 10px; line-height: 1.65;
-      word-break: break-all;
+    .login-icon {
+      font-size: 44px;
+      line-height: 1;
+      margin-bottom: 10px;
+      display: block;
     }
-    .btn {
-      margin-top: 16px;
-      border: none; cursor: pointer;
-      border-radius: 12px;
-      padding: 12px 16px;
-      font-size: 14px; font-weight: 600;
-      font-family: inherit;
-      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-      transition: filter .16s ease, transform .16s ease;
+    .login-card h1 {
+      font-family: var(--font-heading);
+      font-size: 26px;
+      font-weight: 800;
+      margin-bottom: 4px;
+      color: var(--text, #333);
     }
-    .btn:active { transform: scale(.985); }
-    .btn:disabled { opacity: .6; cursor: not-allowed; }
-    .btn-primary { background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #fff; }
-    .btn-primary:hover:not(:disabled) { filter: brightness(1.06); }
-    .btn-ghost { background: var(--primary); color: #fff; }
-    .btn-ghost:hover:not(:disabled) { filter: brightness(1.06); }
-
-    .input {
-      width: 100%; margin-top: 12px;
-      padding: 11px 13px;
-      border: 1px solid var(--border);
-      border-radius: 11px;
-      font-size: 13px;
-      font-family: inherit;
-      color: var(--text);
-      outline: none;
-      transition: border-color .16s ease, box-shadow .16s ease;
-    }
-    .input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(78, 205, 196, .18); }
-
-    .err {
-      margin-top: 12px;
-      font-size: 12.5px;
-      color: var(--primary);
-      display: none;
+    .login-subtitle {
+      color: var(--text-light, #888);
+      font-size: 14px;
+      margin-bottom: 26px;
       line-height: 1.6;
     }
-    .err.show { display: block; }
 
-    .foot {
-      margin-top: 24px; text-align: center;
-      font-size: 12px; color: var(--text-light); line-height: 1.8;
+    .login-card .form-group {
+      text-align: left;
+      margin-bottom: 18px;
     }
-    .foot b { color: var(--text); font-weight: 600; }
+    .login-card .form-group label {
+      display: block;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text-secondary, #555);
+      margin-bottom: 6px;
+    }
+    .login-card .form-control {
+      width: 100%;
+      padding: 14px 16px;
+      font-size: 16px;
+      font-family: var(--font-main);
+      border-radius: 12px;
+      border: 2px solid var(--border, #e0e0e0);
+      background: var(--input-bg, #f8f9fa);
+      color: var(--text, #333);
+      transition: border-color 0.2s, box-shadow 0.2s;
+      box-sizing: border-box;
+    }
+    .login-card .form-control::placeholder { color: #b6c1d2; }
+    .login-card .form-control:focus {
+      border-color: var(--primary, #667eea);
+      box-shadow: 0 0 0 3px rgba(255, 87, 20, 0.15);
+      outline: none;
+    }
 
-    .busy {
-      position: fixed; inset: 0;
-      background: rgba(246, 247, 251, .86);
+    /* 只读信息框（数据目录） */
+    .info-box {
+      font-size: 12.5px;
+      line-height: 1.7;
+      color: var(--text-light, #888);
+      background: var(--input-bg, #f8f9fa);
+      border: 2px solid var(--border, #e0e0e0);
+      border-radius: 12px;
+      padding: 11px 14px;
+      word-break: break-all;
+      text-align: left;
+    }
+
+    /* ======= 已保存的服务器列表 ======= */
+    .server-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .server-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 11px 14px;
+      border: 2px solid var(--border, #e0e0e0);
+      border-radius: 12px;
+      background: var(--input-bg, #f8f9fa);
+      cursor: pointer;
+      text-align: left;
+      transition: border-color 0.2s, box-shadow 0.2s, background-color 0.2s;
+    }
+    .server-item:hover {
+      border-color: var(--primary, #667eea);
+      background: #fff;
+    }
+    .server-item.active {
+      border-color: var(--primary, #667eea);
+      background: #fff;
+      box-shadow: 0 0 0 3px rgba(255, 87, 20, 0.12);
+    }
+    .server-item.disabled {
+      opacity: 0.55;
+      pointer-events: none;
+    }
+    .server-main {
+      flex: 1;
+      min-width: 0;
+    }
+    .server-name {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--text, #333);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .server-url {
+      font-size: 12px;
+      color: var(--text-light, #888);
+      margin-top: 2px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .server-del {
+      flex: none;
+      width: 26px;
+      height: 26px;
+      border: none;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--text-light, #888);
+      font-size: 13px;
+      line-height: 1;
+      cursor: pointer;
+      transition: background-color 0.2s, color 0.2s;
+    }
+    .server-del:hover {
+      background: #fff0f0;
+      color: #e74c3c;
+    }
+
+    .login-card .btn {
+      width: 100%;
+      padding: 14px;
+      font-size: 16px;
+      font-family: var(--font-heading);
+      border: none;
+      cursor: pointer;
+      border-radius: 12px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: background-color 0.2s, box-shadow 0.2s, transform 0.2s, opacity 0.2s;
+    }
+    .login-card .btn:active { transform: scale(0.985); }
+    .login-card .btn:disabled { opacity: 0.55; cursor: not-allowed; transform: none; }
+    .login-card .btn-primary {
+      background-color: var(--primary);
+      color: #fff;
+      box-shadow: 0 8px 20px rgba(255, 87, 20, 0.26);
+      margin-bottom: 0;
+    }
+    .login-card .btn-primary:hover:not(:disabled) {
+      transform: translateY(-2px);
+      box-shadow: 0 10px 24px rgba(255, 87, 20, 0.32);
+    }
+    .login-card .btn-white {
+      background-color: var(--white);
+      color: var(--text);
+      border: 2px solid var(--border, #e0e0e0);
+      box-shadow: 0 6px 15px rgba(0, 0, 0, 0.06);
+    }
+    .login-card .btn-white:hover:not(:disabled) {
+      transform: translateY(-2px);
+      border-color: var(--primary);
+      color: var(--primary);
+      box-shadow: 0 8px 18px rgba(0, 0, 0, 0.1);
+    }
+
+    .login-divider {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin: 20px 0;
+      color: var(--text-light, #aaa);
+      font-size: 13px;
+    }
+    .login-divider::before,
+    .login-divider::after {
+      content: '';
+      flex: 1;
+      height: 1px;
+      background: var(--border, #e0e0e0);
+    }
+
+    .login-error {
       display: none;
-      align-items: center; justify-content: center;
-      flex-direction: column; gap: 14px;
-      z-index: 20;
+      background: #fff0f0;
+      color: #e74c3c;
+      padding: 10px 14px;
+      border-radius: 10px;
+      font-size: 14px;
+      margin-bottom: 16px;
+      border: 1px solid #ffd0d0;
+      text-align: left;
+      line-height: 1.6;
     }
-    .busy.show { display: flex; }
-    .spinner {
-      width: 40px; height: 40px; border-radius: 50%;
-      border: 3px solid #e3e7ef;
-      border-top-color: var(--accent);
-      animation: spin .8s linear infinite;
+
+    /* ======= 身份/模式切换 Tab（同 login-tabs） ======= */
+    .login-tabs {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 22px;
+    }
+    .login-tab {
+      flex: 1;
+      padding: 11px 0;
+      font-size: 15px;
+      font-weight: 700;
+      font-family: var(--font-heading);
+      border-radius: 12px;
+      border: 2px solid var(--border, #e0e0e0);
+      background: var(--input-bg, #f8f9fa);
+      color: var(--text-secondary, #555);
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+    .login-tab.active {
+      border-color: var(--primary, #667eea);
+      background: var(--primary, #667eea);
+      color: #fff;
+    }
+    .login-tab:not(.active):hover {
+      border-color: var(--primary, #667eea);
+      color: var(--primary, #667eea);
+    }
+
+    .login-loading {
+      display: none;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      color: var(--text-light, #888);
+      font-size: 14px;
+      margin-top: 14px;
+    }
+    .login-loading .spinner {
+      width: 18px;
+      height: 18px;
+      border: 2px solid var(--border, #e0e0e0);
+      border-top-color: var(--primary, #667eea);
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
     }
     @keyframes spin { to { transform: rotate(360deg); } }
-    .busy-text { font-size: 13.5px; color: var(--text-light); }
 
-    @media (max-width: 720px) {
-      .cards { grid-template-columns: 1fr; }
+    .login-footer {
+      /* login.html 用 absolute bottom:16px；本页内容可能高于一屏，
+         改为容器内跟随文档流，既不重叠卡片也不会被 flex 排到侧边 */
+      position: static;
+      margin-top: 14px;
+      padding: 0;
+      background: transparent;
+      border: none;
+      box-shadow: none;
+      text-align: center;
+      font-size: 13px;
     }
+    .app-footer a {
+      color: var(--text-light);
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 600;
+      transition: color 0.2s;
+    }
+    .app-footer a:hover { color: var(--primary); text-decoration: underline; }
   </style>
 </head>
-<body>
-  <div class="wrap">
-    <div class="head">
-      <div class="logo">📚</div>
-      <h1>班级积分管理 · 桌面版</h1>
-      <p class="sub">首次使用请选择运行方式：<br>可以完全离线在本机使用，也可以连接教室里已经在运行的服务器。</p>
-    </div>
+<body class="theme-vibrant login-page">
+  <div class="login-container">
+    <div class="login-card">
+      <span class="login-icon">⭐</span>
+      <h1>班级积分管理</h1>
+      <p class="login-subtitle">请选择运行方式<br>可完全离线在本机使用，也可连接教室里已在运行的服务器</p>
 
-    <div class="cards">
-      <div class="card">
-        <div class="card-ico off">💾</div>
-        <h2>离线使用</h2>
-        <p>在本机启动内置服务，数据保存在这台电脑上。<br>无需网络，适合单机使用或作为主服务器。</p>
-        <div class="note" id="offlineNote">数据目录：<span id="dataDir">读取中…</span></div>
-        <button class="btn btn-primary" id="btnOffline">
-          <span>进入离线模式</span>
-        </button>
+      <div id="loginError" class="login-error"></div>
+
+      <!-- 运行方式切换 -->
+      <div class="login-tabs">
+        <button type="button" class="login-tab active" data-mode="offline">💾 离线使用</button>
+        <button type="button" class="login-tab" data-mode="remote">🌐 连接服务器</button>
       </div>
 
-      <div class="card">
-        <div class="card-ico rem">🌐</div>
-        <h2>连接已有服务器</h2>
-        <p>如果老师机或其他设备上已经在运行积分服务，填入它的地址即可直接使用同一份数据。</p>
-        <input class="input" id="remoteUrl" type="text" spellcheck="false"
-               placeholder="http://192.168.1.10:4000">
-        <button class="btn btn-ghost" id="btnRemote">连接服务器</button>
-        <div class="err" id="remoteErr"></div>
+      <!-- 离线模式 -->
+      <div id="paneOffline">
+        <div class="form-group">
+          <label>数据保存位置</label>
+          <div class="info-box" id="dataDir">读取中…</div>
+        </div>
+        <button type="button" id="btnOffline" class="btn btn-primary">💾 进入离线模式</button>
+        <p class="login-subtitle" style="margin:14px 0 0;font-size:13px;">
+          在本机启动内置服务，无需网络，适合单机使用或作为主服务器
+        </p>
+      </div>
+
+      <!-- 连接已有服务器 -->
+      <div id="paneRemote" style="display:none;">
+        <!-- 已保存的服务器 -->
+        <div class="form-group" id="savedGroup">
+          <label>已保存的服务器</label>
+          <div id="serverList" class="server-list"></div>
+        </div>
+
+        <!-- 新增服务器 -->
+        <div class="form-group">
+          <label for="remoteName">服务器名称（可选）</label>
+          <input type="text" id="remoteName" class="form-control" spellcheck="false"
+                 placeholder="例如：教室电脑" autocomplete="off">
+        </div>
+        <div class="form-group">
+          <label for="remoteUrl">服务器地址</label>
+          <input type="text" id="remoteUrl" class="form-control" spellcheck="false"
+                 placeholder="http://192.168.1.10:4000" autocomplete="off">
+        </div>
+        <button type="button" id="btnRemote" class="btn btn-primary">🌐 连接服务器</button>
+        <p class="login-subtitle" style="margin:14px 0 0;font-size:13px;">
+          老师机或其他设备已在运行积分服务时，填它的地址即可共用同一份数据
+        </p>
+      </div>
+
+      <div class="login-divider" id="backDivider">或</div>
+
+      <button type="button" id="btnBack" class="btn btn-white">↩️ 返回上次的运行方式</button>
+
+      <div id="loginLoading" class="login-loading">
+        <div class="spinner"></div>
+        <span id="busyText">处理中，请稍候...</span>
+      </div>
+
+      <div style="margin-top:22px;font-size:12.5px;color:var(--text-light);line-height:1.9;">
+        版本 <b id="appVersion" style="color:var(--text);font-weight:700;">—</b> ·
+        <span id="platformName">—</span><br>
+        之后可通过菜单「运行方式」随时切换
       </div>
     </div>
 
-    <div class="foot">
-      版本 <b id="appVersion">—</b> · <span id="platformName">—</span><br>
-      之后可通过菜单「文件 → 切换运行方式」随时更改
-    </div>
-  </div>
-
-  <div class="busy" id="busy">
-    <div class="spinner"></div>
-    <div class="busy-text" id="busyText">正在启动，请稍候…</div>
+    <footer class="app-footer login-footer">
+      <a href="https://github.com/dongchengqiao/class-score-mgr" target="_blank" rel="noopener">
+        GitHub · dongchengqiao/class-score-mgr
+      </a>
+    </footer>
   </div>
 
   <script>
     const $ = id => document.getElementById(id);
     const API = window.Desktop || null;
+    let lastConfig = null;
+    let servers = [];
+    let activeServerId = null;
+    let loading = false;
 
-    function setBusy(on, text) {
-      $('busy').classList.toggle('show', !!on);
-      if (text) $('busyText').textContent = text;
-    }
-
+    /** 显示错误消息（同 login.html） */
     function showError(msg) {
-      const el = $('remoteErr');
+      const el = $('loginError');
       el.textContent = msg || '';
-      el.classList.toggle('show', !!msg);
+      el.style.display = msg ? 'block' : 'none';
     }
+    function hideError() { showError(''); }
+
+    /** 显示/隐藏加载状态（同 login.html setLoading） */
+    function setLoading(on, text) {
+      loading = !!on;
+      $('loginLoading').style.display = on ? 'flex' : 'none';
+      if (text) $('busyText').textContent = text;
+      $('btnOffline').disabled = on;
+      $('btnRemote').disabled = on;
+      $('btnBack').disabled = on;
+      $('remoteUrl').disabled = on;
+      $('remoteName').disabled = on;
+      document.querySelectorAll('.server-item').forEach(el => {
+        el.classList.toggle('disabled', on);
+      });
+    }
+
+    /** 切换运行方式面板 */
+    function switchMode(mode) {
+      document.querySelectorAll('.login-tab').forEach(t => {
+        t.classList.toggle('active', t.dataset.mode === mode);
+      });
+      const offline = mode === 'offline';
+      $('paneOffline').style.display = offline ? 'block' : 'none';
+      $('paneRemote').style.display = offline ? 'none' : 'block';
+      hideError();
+      if (!offline) setTimeout(() => $('remoteUrl').focus(), 60);
+    }
+
+    /** 渲染已保存的服务器列表 */
+    function renderServers() {
+      const box = $('serverList');
+      if (!servers.length) {
+        $('savedGroup').style.display = 'none';
+        box.innerHTML = '';
+        return;
+      }
+      $('savedGroup').style.display = 'block';
+      box.innerHTML = servers.map(s => {
+        const active = s.id === activeServerId;
+        return `
+          <div class="server-item${active ? ' active' : ''}" data-id="${s.id}">
+            <div class="server-main">
+              <div class="server-name">${escapeHtml(s.name || s.url)}</div>
+              <div class="server-url">${escapeHtml(s.url)}</div>
+            </div>
+            <button type="button" class="server-del" data-del="${s.id}" title="删除">✕</button>
+          </div>`;
+      }).join('');
+
+      box.querySelectorAll('.server-item').forEach(el => {
+        el.addEventListener('click', e => {
+          if (e.target.closest('[data-del]')) return;
+          connectSaved(el.dataset.id);
+        });
+      });
+      box.querySelectorAll('[data-del]').forEach(btn => {
+        btn.addEventListener('click', async e => {
+          e.stopPropagation();
+          if (loading) return;
+          const res = await API.removeServer(btn.dataset.del);
+          if (res && res.ok) {
+            servers = res.servers || [];
+            if (activeServerId === btn.dataset.del) activeServerId = null;
+            renderServers();
+          }
+        });
+      });
+    }
+
+    function escapeHtml(str) {
+      return String(str == null ? '' : str).replace(/[&<>"']/g, c => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[c]));
+    }
+
+    document.querySelectorAll('.login-tab').forEach(tab => {
+      tab.addEventListener('click', () => switchMode(tab.dataset.mode));
+    });
+
+    /** 进入离线模式 */
+    async function enterOffline() {
+      if (loading) return;
+      hideError();
+      setLoading(true, '正在启动内置服务，首次启动需要几秒钟...');
+      try {
+        const res = await API.startOffline();
+        if (!res || !res.ok) {
+          setLoading(false);
+          showError((res && res.error) || '启动失败，请重试');
+        }
+        // 成功后主进程会直接把窗口指向业务页面，本页无需收尾
+      } catch (err) {
+        setLoading(false);
+        showError('启动失败：' + (err.message || err));
+      }
+    }
+
+    /** 连接已保存的服务器 */
+    async function connectSaved(id) {
+      if (loading) return;
+      hideError();
+      setLoading(true, '正在连接服务器...');
+      try {
+        const res = await API.connectRemote({ serverId: id });
+        if (!res || !res.ok) {
+          setLoading(false);
+          showError((res && res.error) || '连接失败，请检查地址与服务状态');
+        }
+      } catch (err) {
+        setLoading(false);
+        showError('连接失败：' + (err.message || err));
+      }
+    }
+
+    /** 连接新填写的服务器 */
+    async function connectRemote() {
+      if (loading) return;
+      const url = $('remoteUrl').value.trim();
+      if (!url) { showError('请填写服务器地址'); return; }
+      hideError();
+      setLoading(true, '正在连接服务器...');
+      try {
+        const res = await API.connectRemote({
+          serverUrl: url,
+          name: $('remoteName').value.trim() || url
+        });
+        if (!res || !res.ok) {
+          setLoading(false);
+          showError((res && res.error) || '连接失败，请检查地址与服务状态');
+        }
+      } catch (err) {
+        setLoading(false);
+        showError('连接失败：' + (err.message || err));
+      }
+    }
+
+    $('btnOffline').addEventListener('click', enterOffline);
+    $('btnRemote').addEventListener('click', connectRemote);
+    $('remoteUrl').addEventListener('input', hideError);
+    $('remoteUrl').addEventListener('keydown', e => {
+      if (e.key === 'Enter') connectRemote();
+    });
+
+    /** 返回上次的运行方式（读配置直接进入） */
+    $('btnBack').addEventListener('click', async () => {
+      if (loading) return;
+      if (!lastConfig || !lastConfig.mode) { showError('还没有记录上次的运行方式，请先选择一种'); return; }
+      if (lastConfig.mode === 'remote') {
+        if (activeServerId) await connectSaved(activeServerId);
+        else {
+          $('remoteUrl').value = lastConfig.serverUrl || $('remoteUrl').value;
+          await connectRemote();
+        }
+      } else {
+        await enterOffline();
+      }
+    });
 
     async function init() {
       if (!API) {
         showError('桌面能力不可用：请在 App 内打开此页面。');
         $('btnOffline').disabled = true;
         $('btnRemote').disabled = true;
+        $('btnBack').disabled = true;
         return;
       }
       try {
         const info = await API.getConfig();
+        lastConfig = info.config || null;
+        servers = (lastConfig && lastConfig.servers) || [];
+        activeServerId = (lastConfig && lastConfig.activeServerId) || null;
         $('appVersion').textContent = 'v' + (info.version || '—');
         $('platformName').textContent = {
           darwin: 'macOS', win32: 'Windows', linux: 'Linux'
         }[info.platform] || info.platform || '—';
         if (info.dataDir) $('dataDir').textContent = info.dataDir;
-        // 记住上次连接的服务器地址，方便再次输入
-        if (info.config && info.config.serverUrl) $('remoteUrl').value = info.config.serverUrl;
+        if (lastConfig && lastConfig.serverUrl) $('remoteUrl').value = lastConfig.serverUrl;
+        renderServers();
+        // 默认停留在上次使用的模式，方便直接确认
+        switchMode(lastConfig && lastConfig.mode === 'remote' ? 'remote' : 'offline');
+        if (!lastConfig || !lastConfig.mode) {
+          // 没有历史配置时，「返回上次的运行方式」无意义，连分隔线一起去掉
+          $('btnBack').style.display = 'none';
+          $('backDivider').style.display = 'none';
+        }
       } catch (err) {
         showError('读取桌面配置失败：' + (err.message || err));
       }
     }
-
-    $('btnOffline').addEventListener('click', async () => {
-      showError('');
-      setBusy(true, '正在启动内置服务，首次启动需要几秒钟…');
-      try {
-        const res = await API.startOffline();
-        if (!res || !res.ok) {
-          setBusy(false);
-          showError((res && res.error) || '启动失败，请重试');
-          return;
-        }
-        // 主进程已在窗口中加载业务页面，本页即将被替换，无需关闭遮罩
-      } catch (err) {
-        setBusy(false);
-        showError('启动失败：' + (err.message || err));
-      }
-    });
-
-    $('remoteUrl').addEventListener('input', () => showError(''));
-    $('remoteUrl').addEventListener('keydown', e => {
-      if (e.key === 'Enter') $('btnRemote').click();
-    });
-
-    $('btnRemote').addEventListener('click', async () => {
-      const url = $('remoteUrl').value.trim();
-      if (!url) { showError('请填写服务器地址'); return; }
-      showError('');
-      setBusy(true, '正在连接服务器…');
-      try {
-        const res = await API.connectRemote(url);
-        if (!res || !res.ok) {
-          setBusy(false);
-          showError((res && res.error) || '连接失败，请检查地址与服务状态');
-          return;
-        }
-      } catch (err) {
-        setBusy(false);
-        showError('连接失败：' + (err.message || err));
-      }
-    });
 
     init();
   </script>

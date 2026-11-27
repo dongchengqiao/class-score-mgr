@@ -65,6 +65,14 @@ nsis:
 # ---------------- macOS ----------------
 mac:
   category: public.app-category.education
+  # macOS 产物名必须带 `mac` 标记（class-score-mgr-mac-<版本>-<架构>.zip）：
+  # 服务器版安装包是 class-score-mgr-<版本>.zip，两者同为 zip，
+  # GitHub Release 的附件按**文件名字典序**返回，'-' 排在 '.' 之前，
+  # 若 mac 包名为 class-score-mgr-<版本>-<架构>.zip 就会排在服务器包前面，
+  # 导致旧版本（≤1.0.5）的「一键自动更新」把 90MB 的 App 包当服务器包下载，
+  # 解压后不含 backend/server.js，更新静默失败（1.0.4 升不到 1.0.5 的原因）。
+  # 加上 mac 前缀后，class-score-mgr-<版本>.zip 在字典序上总是排在前面。
+  artifactName: class-score-mgr-mac-${version}-${arch}.${ext}
   target:
     - target: dmg
       arch:

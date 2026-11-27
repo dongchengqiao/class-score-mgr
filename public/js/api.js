@@ -318,6 +318,13 @@ const API = {
     return this.request('PUT', '/api/admin/port', { port });
   },
 
+  // ==================== 运行方式（桌面版） ====================
+
+  /** 读取当前运行方式（非桌面版会返回 404，调用方需容错） */
+  getDesktopMode() {
+    return this.request('GET', '/api/desktop/mode');
+  },
+
   // ==================== 早读加分 ====================
 
   /** 获取早读加分数据（学生列表 + scoresMap，数据来自 class-data.json 的 reading_points） */

@@ -1,7 +1,7 @@
 {
   "name": "class-score-mgr-desktop",
   "productName": "班级积分管理",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "班级积分管理系统 · 桌面版",
   "main": "main.js",
   "private": true,

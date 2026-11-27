@@ -5,6 +5,7 @@
 //   - 前端收到后局部刷新数据，无需轮询
 // ============================================================
 const logger = require('./logger');
+const remoteProxy = require('./remote-proxy');
 
 let wss = null;
 let clientSeq = 0;
@@ -57,9 +58,73 @@ function broadcastMiddleware(req, res, next) {
   next();
 }
 
+/**
+ * 连接模式：把本地 WebSocket 连接桥接到远程服务器的 /ws
+ *   - 远程消息 → 原样转发给本地页面
+ *   - 本地消息（ping / resync）→ 转发给远程
+ *   - 任一端断开 → 关闭另一端，页面侧会自动重连
+ */
+function bridgeToRemote(socket, ip) {
+  let WebSocket;
+  try {
+    ({ WebSocket } = require('ws'));
+  } catch {
+    try { socket.close(); } catch { /* 忽略 */ }
+    return;
+  }
+
+  const t = remoteProxy.getTarget();
+  if (!t) {
+    try { socket.close(); } catch { /* 忽略 */ }
+    return;
+  }
+
+  const wsUrl = `${t.protocol === 'https:' ? 'wss:' : 'ws:'}//${t.hostname}:${t.port}/ws`;
+  let upstream = null;
+  let closed = false;
+
+  const teardown = () => {
+    if (closed) return;
+    closed = true;
+    try { if (upstream) upstream.close(); } catch { /* 忽略 */ }
+    try { socket.close(); } catch { /* 忽略 */ }
+  };
+
+  try {
+    upstream = new WebSocket(wsUrl, { handshakeTimeout: 8000 });
+  } catch (err) {
+    logger.warn(ip, 'WebSocket 桥接失败', `${wsUrl}：${err.message}`);
+    teardown();
+    return;
+  }
+
+  upstream.on('open', () => {
+    logger.info(ip, 'WebSocket 桥接', `已连接到远程 ${wsUrl}`);
+  });
+
+  upstream.on('message', data => {
+    if (socket.readyState === 1) {
+      try { socket.send(data); } catch { /* 忽略 */ }
+    }
+  });
+
+  upstream.on('close', () => teardown());
+  upstream.on('error', err => {
+    logger.warn(ip, 'WebSocket 桥接异常', err.message);
+    teardown();
+  });
+
+  socket.on('message', raw => {
+    if (upstream && upstream.readyState === 1) {
+      try { upstream.send(raw); } catch { /* 忽略 */ }
+    }
+  });
+  socket.on('close', () => teardown());
+  socket.on('error', () => teardown());
+}
+
 /** 挂载 WebSocket 服务到已有的 HTTP Server */
-function attach(server) {
-  let WebSocketServer;
+function attach(server) {  let WebSocketServer;
   try {
     ({ WebSocketServer } = require('ws'));
   } catch (err) {
@@ -82,6 +147,13 @@ function attach(server) {
 
     socket.isAlive = true;
     socket.on('pong', () => { socket.isAlive = true; });
+
+    // 连接模式：把本地连接桥接到远程服务器的 /ws，
+    // 这样界面（本机）与数据（远程）依然能实时同步。
+    if (remoteProxy.isEnabled()) {
+      bridgeToRemote(socket, ip);
+      return;
+    }
 
     try {
       socket.send(JSON.stringify({

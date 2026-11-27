@@ -1155,6 +1155,14 @@ const Admin = {
         input.value = info.port;
         input.placeholder = `默认 ${info.defaultPort}`;
       }
+
+      // 桌面版「连接模式」下，端口属于远程服务器，本机不能改
+      const remote = await Admin.getRemoteTarget();
+      if (remote) {
+        Admin.lockPortEditor(remote);
+        return;
+      }
+
       if (hint) {
         hint.innerHTML = info.envLocked
           ? `<i class="fas fa-circle-info"></i> 当前端口 <strong>${info.port}</strong> 来自启动参数 <code>PORT=${info.envPort}</code>。在此保存会写入配置文件并以新端口重启，之后以配置文件为准。`
@@ -1163,6 +1171,30 @@ const Admin = {
     } catch (err) {
       console.error('加载服务端口失败:', err);
       if (hint) hint.textContent = '无法读取当前端口，请检查服务状态。';
+    }
+  },
+
+  /** 当前是否处于桌面版连接模式；是则返回远程地址，否则返回 null */
+  async getRemoteTarget() {
+    try {
+      const info = await API.getDesktopMode();
+      return info && info.mode === 'remote' ? (info.target || '远程服务器') : null;
+    } catch {
+      return null; // 非桌面版（接口 404）或读取失败，按离线处理
+    }
+  },
+
+  /** 连接模式下禁用端口编辑，并说明原因 */
+  lockPortEditor(target) {
+    const input = document.getElementById('adminPort');
+    const hint = document.getElementById('adminPortHint');
+    const saveBtn = document.getElementById('adminSavePortBtn');
+    const resetBtn = document.getElementById('adminResetPortBtn');
+    if (input) { input.disabled = true; input.title = '连接模式下不能修改服务器端口'; }
+    if (saveBtn) saveBtn.disabled = true;
+    if (resetBtn) resetBtn.disabled = true;
+    if (hint) {
+      hint.innerHTML = `<i class="fas fa-link"></i> 当前为<strong>连接模式</strong>，数据来自 <code>${Admin.escapeHtml(target)}</code>。端口属于那台服务器，请到服务器本机（离线模式）修改。`;
     }
   },
 
@@ -1269,6 +1301,29 @@ const Admin = {
   latestRelease: null,
   // 更新按钮当前模式：'apply' 一键更新 | 'restart' 手动重启
   applyBtnMode: 'apply',
+
+  /**
+   * 判断附件是否为「服务器版」zip 安装包。
+   * 桌面版（Electron）产物同样是 zip（如 class-score-mgr-mac-1.0.6-arm64.zip），
+   * 但解压出来是 App，不能用来覆盖服务器代码，必须排除。
+   * 与 backend/routes/update.js 中的规则保持一致。
+   */
+  isServerZip(asset) {
+    if (!asset || !/\.zip$/i.test(asset.name || '')) return false;
+    const base = String(asset.name).replace(/\.zip$/i, '');
+    return !/(?:^|[-_.])(x64|arm64|ia32|universal|win|win32|mac|macos|darwin|linux|desktop)(?:[-_.]|$)/i.test(base);
+  },
+
+  /** 从发行版里挑选服务器版安装包（精确名 → 无架构标记 → 体积最小） */
+  pickServerAsset(assets) {
+    const zips = (assets || []).filter(a => /\.zip$/i.test(a && a.name || ''));
+    if (!zips.length) return null;
+    const named = zips.find(a => /^class-score-mgr-[\d.]+\.zip$/i.test(a.name));
+    if (named) return named;
+    const plain = zips.filter(a => Admin.isServerZip(a));
+    if (!plain.length) return null;
+    return plain.slice().sort((a, b) => (a.size || 0) - (b.size || 0))[0] || null;
+  },
 
   /** 读取 gh-proxy 加速下载偏好（本地保存） */
   getProxyPref() {
@@ -1397,10 +1452,10 @@ const Admin = {
       link.style.display = 'none';
     }
 
-    // 一键自动更新按钮：仅在存在更新且安装包为 zip 时显示
+    // 一键自动更新按钮：仅在存在更新且存在服务器版 zip 安装包时显示
     const applyBtn = document.getElementById('applyUpdateBtn');
     if (applyBtn) {
-      const hasZip = assets.some(a => /\.zip$/i.test(a.name));
+      const hasZip = !!Admin.pickServerAsset(assets);
       applyBtn.style.display = (data.hasUpdate && hasZip) ? 'inline-flex' : 'none';
       applyBtn.disabled = false;
       applyBtn.innerHTML = '<i class="fas fa-cloud-download-alt"></i> 一键自动更新';
@@ -1414,9 +1469,10 @@ const Admin = {
   handleApplyUpdate() {
     const data = Admin.latestRelease;
     if (!data) { Admin.setUpdateStatus('请先检查更新', 'error'); return; }
-    const asset = (data.assets || []).find(a => /\.zip$/i.test(a.name)) ||
-      (data.primaryAsset && /\.zip$/i.test(data.primaryAsset.name) ? data.primaryAsset : null);
-    if (!asset) { Admin.setUpdateStatus('该发行版没有可自动安装的 zip 包', 'error'); return; }
+    // 只挑服务器版 zip（排除桌面版 arm64/x64 等大包）
+    const asset = Admin.pickServerAsset(data.assets) ||
+      (Admin.isServerZip(data.primaryAsset) ? data.primaryAsset : null);
+    if (!asset) { Admin.setUpdateStatus('该发行版没有可自动安装的服务器版 zip 包', 'error'); return; }
 
     const from = data.localVersion || '当前版本';
     const to = data.version || data.tag;
