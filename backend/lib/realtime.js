@@ -9,6 +9,17 @@ const remoteProxy = require('./remote-proxy');
 
 let wss = null;
 let clientSeq = 0;
+// 所有进行中的「本地 ↔ 远程」WebSocket 桥接（切换服务器时要统一断开）
+const bridges = new Set();
+
+// 切换远程目标后，已建立的桥接仍指向旧服务器，需要主动断开让页面重连。
+// 页面侧 realtime.js 会自动重连，重连后即接到新服务器。
+function resetBridges() {
+  for (const teardown of Array.from(bridges)) {
+    try { teardown(); } catch { /* 忽略 */ }
+  }
+  bridges.clear();
+}
 
 /** 路径 → 受影响资源 */
 function resourceOf(pathname, method) {
@@ -79,13 +90,21 @@ function bridgeToRemote(socket, ip) {
     return;
   }
 
-  const wsUrl = `${t.protocol === 'https:' ? 'wss:' : 'ws:'}//${t.hostname}:${t.port}/ws`;
+  // normalize() 已给出 wsUrl（ws:// 为客户端标准连接方式），
+  // 老版本的 target 没有该字段时按原逻辑拼装。
+  const wsUrl = t.wsUrl ||
+    `${t.protocol === 'https:' ? 'wss:' : 'ws:'}//${t.hostname}:${t.port}/ws`;
   let upstream = null;
   let closed = false;
+  // 远程连接还没建立时页面可能已经发消息（ping / resync）：
+  // 先缓存，上游 open 后再按顺序补发，否则这些消息会被丢掉。
+  const pending = [];
 
   const teardown = () => {
     if (closed) return;
     closed = true;
+    pending.length = 0;
+    bridges.delete(teardown);
     try { if (upstream) upstream.close(); } catch { /* 忽略 */ }
     try { socket.close(); } catch { /* 忽略 */ }
   };
@@ -98,8 +117,15 @@ function bridgeToRemote(socket, ip) {
     return;
   }
 
+  bridges.add(teardown);
+
   upstream.on('open', () => {
-    logger.info(ip, 'WebSocket 桥接', `已连接到远程 ${wsUrl}`);
+    logger.info(ip, 'WebSocket 桥接', `已连接到远程 ${wsUrl}（补发 ${pending.length} 条缓存消息）`);
+    // 补发连接建立前缓存的消息
+    while (pending.length) {
+      const raw = pending.shift();
+      try { upstream.send(raw); } catch { /* 忽略 */ }
+    }
   });
 
   upstream.on('message', data => {
@@ -117,6 +143,9 @@ function bridgeToRemote(socket, ip) {
   socket.on('message', raw => {
     if (upstream && upstream.readyState === 1) {
       try { upstream.send(raw); } catch { /* 忽略 */ }
+    } else if (!closed) {
+      // 尚未连上远程：缓存待发（限制条数，避免异常客户端堆积内存）
+      if (pending.length < 50) pending.push(raw);
     }
   });
   socket.on('close', () => teardown());
@@ -198,6 +227,8 @@ function attach(server) {  let WebSocketServer;
 
 /** 关闭所有连接（重启前调用，避免 server.close() 被长连接卡住） */
 function shutdown() {
+  // 先断开与远程的桥接，避免残留上游连接
+  resetBridges();
   if (!wss) return;
   try {
     wss.clients.forEach(socket => { try { socket.terminate(); } catch { /* 忽略 */ } });
@@ -206,4 +237,4 @@ function shutdown() {
   wss = null;
 }
 
-module.exports = { attach, broadcast, broadcastMiddleware, resourceOf, shutdown };
+module.exports = { attach, broadcast, broadcastMiddleware, resourceOf, shutdown, resetBridges };

@@ -14,25 +14,41 @@
 //
 //   目标地址可在运行时切换（setTarget），因此「离线 ↔ 连接」切换
 //   不需要重启 App，也不需要重启内置服务。
+//
+// 关于 ws:// ——
+//   服务器在同一个端口上同时提供 HTTP（页面 / REST）与 WebSocket（/ws 实时推送）。
+//   因此用户填 `ws://192.168.1.10:4000` 或 `http://192.168.1.10:4000` 指向的是
+//   同一台服务器。为了统一口径，客户端**对外一律以 ws:// 呈现**（连接页、标题栏、
+//   配置文件），内部再派生出对应的 http(s) 地址用于接口转发：
+//     ws://host:port   →  http://host:port    （/api、/uploads 代理）
+//     wss://host:port  →  https://host:port
 // ============================================================
 const http = require('http');
 const https = require('https');
 
-// 当前远程目标：{ origin, protocol, hostname, port } 或 null（离线模式）
+// 当前远程目标：{ origin, wsOrigin, protocol, hostname, port } 或 null（离线模式）
 let target = null;
 
 /** 规范化并设置远程目标；传入空值表示回到离线模式 */
 function setTarget(input) {
   const t = normalize(input);
+  const changed = (t ? t.origin : null) !== (target ? target.origin : null);
   target = t;
-  return t ? t.origin : null;
+  if (changed) {
+    // 已建立的 WebSocket 桥接仍指向旧服务器，切换目标后主动断开，
+    // 页面会自动重连并接到新目标（延迟 require 避免循环依赖）。
+    try { require('./realtime').resetBridges(); } catch { /* 忽略 */ }
+  }
+  // 对外统一用 ws:// 展示
+  return t ? t.wsOrigin : null;
 }
 
 /**
  * 仅规范化地址，不改变当前目标
  * （用于「添加服务器」这类只做校验的场景，避免误清空正在使用的目标）
  *
- * 支持用户随手输入的写法：
+ * 支持用户随手输入的写法（HTTP 与 WebSocket 等价，共用同一端口）：
+ *   ws://192.168.1.10:4000 / wss://example.com
  *   127.0.0.1:4101 / 127.0.0.1 / dongchengqiao.cn:4000
  *   http://dongchengqiao.cn:4000 / https://example.com
  */
@@ -45,12 +61,23 @@ function normalize(input) {
   try {
     const u = new URL(raw);
     if (!u.hostname) return null;
-    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+    const p = u.protocol.toLowerCase();
+    if (p !== 'http:' && p !== 'https:' && p !== 'ws:' && p !== 'wss:') return null;
     // 缺省端口补 4000（系统默认端口）
     if (!u.port) u.port = '4000';
+    const secure = p === 'https:' || p === 'wss:';
+    // Node 的 URL.hostname 对 IPv6 已带方括号（如 "[::1]"），不能再包一层
+    const host = u.hostname;
+    const protocol = secure ? 'https:' : 'http:';
+    const wsProtocol = secure ? 'wss:' : 'ws:';
     return {
-      origin: `${u.protocol}//${u.hostname}:${u.port}`,
-      protocol: u.protocol,
+      // 内部接口转发使用 HTTP(S)
+      origin: `${protocol}//${host}:${u.port}`,
+      // 对外展示、WebSocket 桥接使用 WS(S)
+      wsOrigin: `${wsProtocol}//${host}:${u.port}`,
+      wsUrl: `${wsProtocol}//${host}:${u.port}/ws`,
+      protocol,
+      wsProtocol,
       hostname: u.hostname,
       port: Number(u.port)
     };
@@ -146,12 +173,15 @@ function middleware() {
   };
 }
 
-/** 探测远程服务器是否可用 */
+/** 探测远程服务器是否可用（HTTP 健康检查；接受 ws(s):// 写法） */
 function checkHealth(origin, timeout = 2500) {
   return new Promise(resolve => {
     let u;
     try {
-      u = new URL(String(origin).replace(/\/+$/, '') + '/api/health');
+      const t = normalize(origin);
+      if (!t) return resolve(false);
+      // 统一用 HTTP 探活（WebSocket 与 HTTP 同端口，健康检查更轻量）
+      u = new URL(t.origin.replace(/\/+$/, '') + '/api/health');
     } catch {
       resolve(false);
       return;
@@ -171,6 +201,55 @@ function checkHealth(origin, timeout = 2500) {
   });
 }
 
+/**
+ * 真实发起一次 WebSocket 握手，确认远程 /ws 可用
+ * （连接方式以 ws:// 为主，能握上手就说明地址与端口都对）
+ * @returns {Promise<boolean>}
+ */
+function checkWebSocket(input, timeout = 4000) {
+  return new Promise(resolve => {
+    const t = normalize(input);
+    if (!t) return resolve(false);
+    let WebSocket;
+    try {
+      ({ WebSocket } = require('ws'));
+    } catch {
+      return resolve(false);
+    }
+    let settled = false;
+    let socket;
+    const done = ok => {
+      if (settled) return;
+      settled = true;
+      try { if (socket) socket.close(); } catch { /* 忽略 */ }
+      resolve(ok);
+    };
+    try {
+      socket = new WebSocket(t.wsUrl, { handshakeTimeout: timeout });
+    } catch {
+      return done(false);
+    }
+    const timer = setTimeout(() => done(false), timeout + 500);
+    if (timer.unref) timer.unref();
+    socket.on('open', () => { clearTimeout(timer); done(true); });
+    socket.on('error', () => { clearTimeout(timer); done(false); });
+    socket.on('unexpected-response', () => { clearTimeout(timer); done(false); });
+  });
+}
+
+/**
+ * 连接探测：优先用 ws:// 握手（客户端以 WebSocket 为主），
+ * 失败再退回 HTTP 健康检查（兼容 1.0.5 及更早、没有 /ws 的服务器）。
+ * @returns {Promise<{ok:boolean, via:'ws'|'http'|null, target:object|null, error?:string}>}
+ */
+async function probe(input, timeout = 4000) {
+  const t = normalize(input);
+  if (!t) return { ok: false, via: null, target: null, error: '服务器地址无效' };
+  if (await checkWebSocket(t, timeout)) return { ok: true, via: 'ws', target: t };
+  if (await checkHealth(t, Math.min(timeout, 3000))) return { ok: true, via: 'http', target: t };
+  return { ok: false, via: null, target: t, error: `无法连接 ${t.wsOrigin}，请检查地址与服务状态` };
+}
+
 module.exports = {
   setTarget,
   normalize,
@@ -179,5 +258,7 @@ module.exports = {
   shouldProxy,
   blockedReason,
   middleware,
-  checkHealth
+  checkHealth,
+  checkWebSocket,
+  probe
 };

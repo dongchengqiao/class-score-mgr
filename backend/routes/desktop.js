@@ -32,9 +32,13 @@ router.use((req, res, next) => {
 /** 当前运行方式 + 服务器列表 */
 router.get('/mode', (req, res) => {
   const cfg = desktopConfig.read();
+  const t = remoteProxy.getTarget();
   res.json({
     mode: remoteProxy.isEnabled() ? 'remote' : 'offline',
-    target: remoteProxy.getTarget() ? remoteProxy.getTarget().origin : null,
+    // 对外统一用 ws:// 展示（客户端连接方式）
+    target: t ? t.wsOrigin : null,
+    // 内部接口转发用的 HTTP(S) 地址，便于排查问题
+    httpTarget: t ? t.origin : null,
     activeServerId: cfg.activeServerId || null,
     servers: cfg.servers || [],
     version: desktopConfig.getVersion()
@@ -61,34 +65,37 @@ router.post('/mode', async (req, res) => {
     serverUrl = found.url;
   }
 
-  // 记住切换前的目标，连接失败时回滚
-  const previous = remoteProxy.getTarget() ? remoteProxy.getTarget().origin : null;
+  // 记住切换前的目标，连接失败时回滚（这里已是 ws:// 形式）
+  const previous = remoteProxy.getTarget() ? remoteProxy.getTarget().wsOrigin : null;
 
-  const origin = remoteProxy.setTarget(serverUrl);
-  if (!origin) return res.status(400).json({ error: '服务器地址无效' });
+  // setTarget 返回规范化的 ws:// 地址
+  const wsTarget = remoteProxy.setTarget(serverUrl);
+  if (!wsTarget) return res.status(400).json({ error: '服务器地址无效' });
 
-  const healthy = await remoteProxy.checkHealth(origin);
-  if (!healthy) {
+  // 以 ws:// 握手为主做连通性探测（失败自动退回 HTTP 健康检查）
+  const result = await remoteProxy.probe(wsTarget);
+  if (!result.ok) {
     // 连接失败：恢复原来的目标，避免把正在使用的连接弄断
     remoteProxy.setTarget(previous);
-    return res.status(502).json({ error: `无法连接 ${origin}，请检查地址与服务状态` });
+    return res.status(502).json({ error: `无法连接 ${wsTarget}，请检查地址与服务状态` });
   }
 
-  desktopConfig.setActive({ mode: 'remote', activeServerId: serverId, serverUrl: origin });
-  res.json({ success: true, mode: 'remote', target: origin });
+  desktopConfig.setActive({ mode: 'remote', activeServerId: serverId, serverUrl: wsTarget });
+  res.json({ success: true, mode: 'remote', target: wsTarget, via: result.via });
 });
 
 /** 新增 / 更新服务器条目 */
 router.post('/servers', (req, res) => {
   const body = req.body || {};
   // 只做地址规范化校验，不改变当前正在使用的代理目标
-  const origin = remoteProxy.normalize(body.url);
-  if (!origin) return res.status(400).json({ error: '服务器地址无效' });
+  const t = remoteProxy.normalize(body.url);
+  if (!t) return res.status(400).json({ error: '服务器地址无效' });
 
+  // 统一以 ws:// 形式保存，与连接页、标题栏保持一致
   const entry = desktopConfig.upsertServer({
     id: body.id || null,
-    name: body.name || origin.origin,
-    url: origin.origin
+    name: body.name || t.wsOrigin,
+    url: t.wsOrigin
   });
   res.json({ success: true, server: entry, servers: desktopConfig.read().servers || [] });
 });

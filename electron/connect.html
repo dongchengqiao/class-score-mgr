@@ -409,13 +409,15 @@
                  placeholder="例如：教室电脑" autocomplete="off">
         </div>
         <div class="form-group">
-          <label for="remoteUrl">服务器地址</label>
+          <label for="remoteUrl">服务器地址（ws://）</label>
           <input type="text" id="remoteUrl" class="form-control" spellcheck="false"
-                 placeholder="http://192.168.1.10:4000" autocomplete="off">
+                 placeholder="ws://192.168.1.10:4000" autocomplete="off">
         </div>
         <button type="button" id="btnRemote" class="btn btn-primary">🌐 连接服务器</button>
         <p class="login-subtitle" style="margin:14px 0 0;font-size:13px;">
-          老师机或其他设备已在运行积分服务时，填它的地址即可共用同一份数据
+          老师机或其他设备已在运行积分服务时，填它的地址即可共用同一份数据<br>
+          地址以 <b>ws://</b> 开头（实时通信走 WebSocket），端口默认 4000；
+          填 <b>http://</b> 或直接填 <b>192.168.1.10:4000</b> 也可以，会自动转换
         </p>
       </div>
 
