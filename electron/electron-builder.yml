@@ -101,7 +101,9 @@ linux:
   category: Education
 
 # ---------------- 自动更新 ----------------
-# App 版通过 electron-updater 读取同一 Release 中的 latest.yml / latest-mac.yml
+# App 版的增量更新由主进程自行查询 GitHub Releases API（electron/lib/app-updater.js），
+# 只下载服务器版 zip（class-score-mgr-<版本>.zip），不再依赖 latest*.yml 与代码签名。
+# 这里的 publish 仅让 electron-builder 生成安装包元数据，便于需要时退回整包更新。
 publish:
   provider: github
   owner: dongchengqiao

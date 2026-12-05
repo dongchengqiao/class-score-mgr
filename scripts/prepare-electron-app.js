@@ -63,6 +63,10 @@ for (const f of ['main.js', 'preload.js', 'connect.html']) {
   log(`复制 ${f}`);
 }
 
+// 主进程辅助模块（deployment.js / app-updater.js）
+copyDir(path.join(ROOT, 'electron', 'lib'), path.join(STAGE, 'lib'));
+log('复制 electron/lib/（部署目录与更新器）');
+
 // ---- 3. 后端运行时目录 app/ ----
 const APP = path.join(STAGE, 'app');
 copyDir(path.join(BACKEND), path.join(APP, 'backend'), ['node_modules']);
