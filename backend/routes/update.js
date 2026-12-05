@@ -51,11 +51,57 @@ const PROTECTED_PATHS = [
 
 let cache = { at: 0, data: null };
 let applying = false;
-// 记录最近一次更新的结果（供 /status 查询，判断是否已重启生效）
-let lastApply = null;
 // 是否在更新后自动重启服务（可用环境变量 AUTO_RESTART=0 关闭）
 const AUTO_RESTART = process.env.AUTO_RESTART !== '0';
-let autoRestart = AUTO_RESTART;
+
+// 运行数据目录（与 json-db 保持一致；桌面版由 CSM_DATA_DIR 指定）
+const DATA_DIR = process.env.CSM_DATA_DIR
+  ? path.resolve(process.env.CSM_DATA_DIR)
+  : path.join(APP_ROOT, 'data');
+// 更新状态文件：服务重启后新进程靠它知道「刚才更新到了哪个版本」
+const STATE_FILE = path.join(DATA_DIR, 'update-state.json');
+
+/** 读取持久化的更新状态（文件不存在 / 损坏时返回空对象） */
+function loadState() {
+  try {
+    const data = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+    return data && typeof data === 'object' ? data : {};
+  } catch {
+    return {};
+  }
+}
+
+/** 写入更新状态（失败不影响更新主流程） */
+function saveState(state) {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2), 'utf8');
+  } catch (err) {
+    console.warn('写入更新状态失败:', err.message);
+  }
+}
+
+// 最近一次更新的结果（持久化，重启后仍可查询）
+// 旧实现只放在内存里：服务一重启就丢失，前端轮询 /status 看不到更新结果，
+// 也无法判断「正在等待重启」还是「已经生效」。
+let lastApply = loadState().lastApply || null;
+
+/**
+ * 刷新更新状态：本次进程的启动时间与更新时不同，且磁盘版本已达目标版本，
+ * 就说明新版本已经生效 —— 清除 pending 并记录 appliedAt（只执行一次）。
+ */
+function refreshApplyState() {
+  if (!lastApply) return null;
+  if (!lastApply.pending) return lastApply;
+  const current = getLocalVersion();
+  const restarted = lastApply.applyStartedAt !== runtime.STARTED_AT;
+  const versionOk = !lastApply.toVersion || current === lastApply.toVersion;
+  if (restarted && versionOk) {
+    lastApply = { ...lastApply, pending: false, appliedAt: new Date().toISOString() };
+    saveState({ ...loadState(), lastApply });
+  }
+  return lastApply;
+}
 
 /** 读取本地版本号（根目录 package.json） */
 function getLocalVersion() {
@@ -428,8 +474,9 @@ router.post('/apply', async (req, res) => {
     return res.status(409).json({ success: false, error: '已有更新正在进行，请稍候' });
   }
 
-  // 桌面版（Electron）由内置 electron-updater 更新整个 App，
-  // 不能用服务器版 zip 覆盖 asar 内的运行时目录，否则会破坏安装包。
+  // 桌面版（Electron）由 App 自身下载服务器版 zip 并安装到
+  // userData/deployments（见 electron/lib/app-updater.js），
+  // 不能用管理后台的更新流程覆盖正在运行的部署目录。
   if (process.env.CSM_DESKTOP === '1') {
     return res.status(400).json({
       success: false,
@@ -442,7 +489,8 @@ router.post('/apply', async (req, res) => {
   const useProxy = !!(req.body && req.body.useProxy);
   const assetName = req.body && req.body.assetName;
   // 前端可显式指定是否自动重启（环境变量 AUTO_RESTART=0 可全局关闭）
-  autoRestart = AUTO_RESTART && !(req.body && req.body.autoRestart === false);
+  // 用局部变量而非模块级变量：否则这次请求的设置会「泄漏」到后续 /version、/status
+  const useAutoRestart = AUTO_RESTART && !(req.body && req.body.autoRestart === false);
   let tmpDir = null;
 
   try {
@@ -576,17 +624,20 @@ router.post('/apply', async (req, res) => {
 
     const npmFailed = npmResults.filter(r => !r.success);
 
-    // 8. 清理缓存 + 记录本次更新结果
+    // 8. 清理缓存 + 记录本次更新结果（持久化，供重启后的新进程查询）
     cache = { at: 0, data: null };
     lastApply = {
       at: new Date().toISOString(),
+      // 本次更新发生在哪个进程里；新进程的 STARTED_AT 与之不同即代表已重启
+      applyStartedAt: runtime.STARTED_AT,
       fromVersion: (oldPkg && oldPkg.version) || null,
       toVersion: (newPkg && newPkg.version) || data.version,
       tag: data.tag,
       filesWritten: written,
       npmResults,
-      restartPending: true
+      pending: true
     };
+    saveState({ ...loadState(), lastApply });
 
     res.json({
       success: true,
@@ -604,14 +655,16 @@ router.post('/apply', async (req, res) => {
       dependenciesInstalled: npmResults,
       npmFailed: npmFailed.map(r => r.target),
       needsRestart: true,
-      autoRestart: autoRestart,
-      restartHint: autoRestart
+      autoRestart: useAutoRestart,
+      // 更新前的进程启动时间：前端据此判断「是否真的换了个新进程」
+      prevStartedAt: runtime.STARTED_AT,
+      restartHint: useAutoRestart
         ? '正在自动重启服务，页面将在几秒后自动刷新...'
         : '请重启后端服务使新版本生效（在项目根目录运行 ./start.sh）'
     });
 
     // 9. 自动重启（响应已发出，延迟执行保证数据刷出）
-    if (autoRestart) {
+    if (useAutoRestart) {
       runtime.restart(800).catch(err => console.error('自动重启失败:', err));
     }
   } catch (err) {
@@ -639,12 +692,15 @@ router.post('/restart', (req, res) => {
 
 /** 运行状态：用于前端判断服务是否已重启完成 */
 router.get('/status', (req, res) => {
+  const apply = refreshApplyState();
   res.json({
     success: true,
     version: getLocalVersion(),
     startedAt: runtime.STARTED_AT,
-    lastApply,
-    restartPending: !!(lastApply && lastApply.restartPending)
+    lastApply: apply,
+    restartPending: !!(apply && apply.pending),
+    // 已经生效的版本号（null 表示仍在等待重启）
+    appliedVersion: apply && !apply.pending ? apply.toVersion : null
   });
 });
 

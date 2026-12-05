@@ -1530,7 +1530,7 @@ const Admin = {
 
       // 自动重启 → 轮询等待新进程上线后刷新页面
       if (res.needsRestart && res.autoRestart !== false) {
-        await Admin.waitForRestart(res.toVersion);
+        await Admin.waitForRestart(res.toVersion, res.prevStartedAt);
       } else if (res.needsRestart) {
         UI.alert(res.restartHint || '请重启后端服务使新版本生效');
       }
@@ -1544,10 +1544,15 @@ const Admin = {
   },
 
   /**
-   * 轮询等待后端重启完成（新进程的 startedAt 与旧的不同且版本已变更）
+   * 轮询等待后端重启完成
+   * 判定依据（任一成立即成功）：
+   *   - 后端返回的 appliedVersion 等于期望版本（新进程已从 update-state.json 读到记录）
+   *   - 进程启动时间变了且版本号已是新版本
+   *   - 轮询期间出现过请求失败（说明旧进程确实退出过）
    * @param {string} expectVersion 期望的新版本号
+   * @param {string} [prevStartedAt] 更新前的进程启动时间
    */
-  async waitForRestart(expectVersion) {
+  async waitForRestart(expectVersion, prevStartedAt) {
     Admin.setUpdateStatus('正在重启服务，页面将在完成后自动刷新...', 'loading');
     const maxWait = 60000;
     const start = Date.now();
@@ -1558,7 +1563,9 @@ const Admin = {
       try {
         const st = await API.getUpdateStatus();
         const versionOk = !expectVersion || st.version === expectVersion;
-        if (versionOk && (sawDowntime || !st.restartPending)) {
+        const restarted = !prevStartedAt || st.startedAt !== prevStartedAt;
+        const applied = !!expectVersion && st.appliedVersion === expectVersion;
+        if (versionOk && (applied || restarted || sawDowntime || !st.restartPending)) {
           Admin.setUpdateStatus('服务已重启，页面即将刷新...', 'ok');
           await new Promise(r => setTimeout(r, 800));
           location.reload();
