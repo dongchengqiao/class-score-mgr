@@ -87,8 +87,8 @@ jobs:
             echo "| Windows ARM64 | \`*-arm64-setup.exe\` | 适用于骁龙等 ARM 设备 |"
             echo "| Windows x64 单文件 | \`*-x64-portable.exe\` | 免安装，双击即用，适合放 U 盘 |"
             echo "| Windows ARM64 单文件 | \`*-arm64-portable.exe\` | 免安装，适用于 ARM 设备 |"
-            echo "| macOS Intel | \`*-mac-<版本>-x64.dmg\` / \`*-mac-<版本>-x64.zip\` | Intel 芯片 Mac |"
-            echo "| macOS Apple Silicon | \`*-mac-<版本>-arm64.dmg\` / \`*-mac-<版本>-arm64.zip\` | M 系列芯片 Mac |"
+            echo "| macOS Intel | \`*-mac-<版本>-x64.pkg\` | Intel 芯片 Mac，下载后双击用系统安装器安装 |"
+            echo "| macOS Apple Silicon | \`*-mac-<版本>-arm64.pkg\` | M 系列芯片 Mac，下载后双击用系统安装器安装 |"
             echo ""
             echo "桌面版首次启动可选择「离线使用」（内置服务，数据保存在本机）或「连接已有服务器」。"
             echo ""
@@ -169,9 +169,11 @@ jobs:
 
   # ----------------------------------------------------------
   # 3) 桌面版（Electron）：Windows x64/ARM64 + macOS x64/ARM64
-  #    每个平台一次构建两种架构，保证 latest*.yml 只有一份
-  #    （Windows 端 electron-updater 的 channel 固定为 latest，无法按架构拆分，
-  #     故多架构必须一次出包；合并包由 scripts/prune-windows-artifacts.js 清理）
+  #    Windows：一次构建两种架构，保证 latest*.yml 只有一份
+  #    （electron-updater 的 channel 固定为 latest，无法按架构拆分），
+  #    合并包由 scripts/prune-windows-artifacts.js 清理。
+  #    macOS：只出 .pkg 安装器包，且必须按架构**串行**构建
+  #    （pkg target 用共享中间文件，并行会互相删除而报 ENOENT）。
   # ----------------------------------------------------------
   desktop:
     name: 桌面版 · ${{ matrix.label }}
@@ -185,13 +187,13 @@ jobs:
             label: Windows x64 + ARM64
             platform: win
             archs: '--x64 --arm64'
-          # macOS 用 arm64 runner（macos-15 / macos-latest），
-          # 在同一次构建里同时交叉编译 x64 与 arm64
-          # （注意：macos-14 标签已下线，会报 “configuration ... is not supported”）
+          # macOS 用 arm64 runner（macos-15 / macos-latest）。
+          # archs 仅 Windows 使用；macOS 在构建步骤里逐个架构串行构建
+          #（pkg target 有共享中间文件，并行会 ENOENT）。
           - os: macos-15
-            label: macOS x64 + ARM64
+            label: macOS x64 + ARM64（pkg）
             platform: mac
-            archs: '--x64 --arm64'
+            archs: ''
     env:
       # 不联网查找签名证书，避免未配置签名时构建失败
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
@@ -220,9 +222,25 @@ jobs:
       - name: 准备打包目录（stage）
         run: node scripts/prepare-electron-app.js
 
-      - name: 构建桌面版安装包
+      - name: 构建桌面版安装包（Windows）
+        if: matrix.platform == 'win'
         working-directory: electron
-        run: npx electron-builder --config electron-builder.yml --${{ matrix.platform }} ${{ matrix.archs }} --publish never
+        run: npx electron-builder --config electron-builder.yml --win ${{ matrix.archs }} --publish never
+
+      # macOS 必须逐个架构串行构建：
+      # pkg target 在 electron-builder 25.x 中用 dist/<bundleId>.pkg 作为中间文件，
+      # 两个架构并行构建时会互相 unlink，报 ENOENT 并以 exit 1 结束
+      #（产物其实已生成，但 CI 会判定失败）。
+      - name: 构建桌面版安装包（macOS，按架构串行）
+        if: matrix.platform == 'mac'
+        working-directory: electron
+        shell: bash
+        run: |
+          set -euo pipefail
+          for arch in x64 arm64; do
+            echo "==> 构建 macOS $arch"
+            npx electron-builder --config electron-builder.yml --mac --$arch --publish never
+          done
 
       - name: 列出产物
         shell: bash
@@ -251,7 +269,7 @@ jobs:
           generate_release_notes: false
           files: |
             electron/dist/*.exe
-            electron/dist/*.dmg
+            electron/dist/*.pkg
             electron/dist/*.zip
             electron/dist/latest*.yml
         env:

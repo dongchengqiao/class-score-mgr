@@ -65,34 +65,33 @@ nsis:
 # ---------------- macOS ----------------
 mac:
   category: public.app-category.education
-  # macOS 产物名必须带 `mac` 标记（class-score-mgr-mac-<版本>-<架构>.zip）：
-  # 服务器版安装包是 class-score-mgr-<版本>.zip，两者同为 zip，
-  # GitHub Release 的附件按**文件名字典序**返回，'-' 排在 '.' 之前，
-  # 若 mac 包名为 class-score-mgr-<版本>-<架构>.zip 就会排在服务器包前面，
-  # 导致旧版本（≤1.0.5）的「一键自动更新」把 90MB 的 App 包当服务器包下载，
-  # 解压后不含 backend/server.js，更新静默失败（1.0.4 升不到 1.0.5 的原因）。
-  # 加上 mac 前缀后，class-score-mgr-<版本>.zip 在字典序上总是排在前面。
+  # macOS 只出 .pkg 安装器包（class-score-mgr-mac-<版本>-<架构>.pkg）。
+  #
+  # 为什么不用 .dmg：未做代码签名时，Squirrel.Mac 拒绝安装更新；而自行
+  # 「挂载 dmg → 替换 .app → 改名交换」的做法要依赖 App 所在目录可写，
+  # 装在 /Applications 时经常权限不足，替换失败率高。
+  # .pkg 交给系统 Installer 处理，由它申请管理员权限，成功率最高。
+  #
+  # 产物名必须带 `mac` 标记：服务器版安装包是 class-score-mgr-<版本>.zip，
+  # 桌面版的 zip（如需）若不带 mac 前缀会与服务器包混淆。这里统一带前缀。
   artifactName: class-score-mgr-mac-${version}-${arch}.${ext}
+  # 注意：这里不能写死 arch 列表。pkg target 在 electron-builder 25.x 里
+  # 用 dist/<bundleId>.pkg 作为中间文件，多架构并行构建时会互相删除对方
+  # 的中间产物，报 ENOENT: ... unlink 'dist/com.xxx.pkg'（产物其实已生成，
+  # 但进程以 exit 1 结束，CI 会判定失败）。
+  # 因此架构一律由命令行指定，CI 里按架构分两次调用。
   target:
-    - target: dmg
-      arch:
-        - x64
-        - arm64
-    - target: zip
-      arch:
-        - x64
-        - arm64
+    - pkg
   # 无签名证书时跳过签名（arm64 会由 electron-builder 做 ad-hoc 签名以便本机运行）
   identity: null
   hardenedRuntime: false
   gatekeeperAssess: false
   darkModeSupport: true
 
-dmg:
-  # 卷名必须带架构：同一次构建会并行打 x64 / arm64 两个 DMG，
-  # 若卷名相同，后一个挂载时会与前者冲突，
-  # 导致 hdiutil detach 反复失败（CI 上表现为「构建桌面版安装包」exit code 1）
-  title: 班级积分管理 ${version} ${arch}
+pkg:
+  # 安装器包标识与安装位置（写入 /Applications）
+  # 无签名证书时 productbuild 会跳过 productsign，不报错
+  installLocation: /Applications
 
 # ---------------- Linux（可选，未在 CI 构建） ----------------
 linux:

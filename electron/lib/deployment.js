@@ -327,7 +327,7 @@ function install(userDataDir, extractedDir, version, sourceModulesDir) {
 
 /**
  * 重置为「下次启动从 App 包内种子重建」
- * 用于 macOS 整包更新（.dmg 替换了整个 App）：新 App 里带的是最新业务代码，
+ * 用于 macOS 整包更新（.pkg 安装器替换了整个 App）：新 App 里带的是最新业务代码，
  * 但 .current 仍指向旧部署目录，必须清掉指针让新种子生效。
  * @param {string} userDataDir
  * @returns {{ cleared: string|null, destroyed: string[] }}

@@ -322,30 +322,6 @@ function initDeployment() {
 }
 
 /**
- * 清理整包更新（.dmg）留下的临时文件
- *   替换 .app 时会把旧包改名成 `<App>.app.old-<时间戳>`，
- *   以及可能残留的 `.csm-update-<时间戳>.app`（复制中断）。
- *   这些都在 .app 同级目录，只在启动时清理一次。
- */
-function cleanupBundleBackups() {
-  if (process.platform !== 'darwin') return;
-  const bundle = currentBundlePath();
-  if (!bundle) return;
-  const parent = path.dirname(bundle);
-  const base = path.basename(bundle);
-  try {
-    for (const name of fs.readdirSync(parent)) {
-      const isBackup = name.startsWith(`${base}.old-`);
-      const isStaging = name.startsWith('.csm-update-');
-      if (!isBackup && !isStaging) continue;
-      try {
-        fs.rmSync(path.join(parent, name), { recursive: true, force: true });
-      } catch { /* 被占用则留到下次 */ }
-    }
-  } catch { /* 无权限或目录不存在，忽略 */ }
-}
-
-/**
  * 取得当前业务版本号（部署目录里的 package.json）
  * 增量更新只换业务代码，App 外壳版本不变，所以对用户显示业务版本。
  */
@@ -507,11 +483,8 @@ async function checkUpdate(opts = {}) {
     return { ok: true, upToDate: true, version: localVersion };
   }
 
-  // macOS：优先用 .dmg / .pkg 整包更新（外壳 + 业务代码一起换新）
-  if (process.platform === 'darwin' && release.macAsset && release.macAsset.kind === 'dmg') {
-    return await checkUpdateMacDmg(appUpdater, release, localVersion, opts);
-  }
-  if (process.platform === 'darwin' && release.macAsset && release.macAsset.kind === 'pkg') {
+  // macOS：用 .pkg 安装器包整包更新（外壳 + 业务代码一起换新）
+  if (process.platform === 'darwin' && release.macPkg) {
     return await checkUpdateMacPkg(appUpdater, release, localVersion, opts);
   }
 
@@ -662,122 +635,10 @@ function clearUpdateProgress() {
 }
 
 /**
- * macOS 整包更新（.dmg）
- *   下载 dmg → 挂载 → 用新 .app 替换当前 .app → 重启
+ * macOS 整包更新（.pkg）
+ *   下载 pkg → 交给系统安装器 → 由 Installer 申请管理员权限安装到 /Applications
+ *   外壳（Electron / 图标 / 菜单 / preload）与业务代码一起换新。
  * @returns {Promise<object>}
- */
-async function checkUpdateMacDmg(appUpdater, release, localVersion, opts) {
-  const asset = release.macAsset;
-  const bundle = currentBundlePath();
-  if (!bundle) {
-    dialog.showMessageBox({
-      type: 'info',
-      title: '发现新版本',
-      message: `发现新版本 v${release.version}`,
-      detail: '当前不在 .app 包内运行，无法自动整包更新，请手动下载安装包。',
-      buttons: ['打开发布页', '关闭'],
-      defaultId: 0,
-      cancelId: 1
-    }).then(({ response }) => {
-      if (response === 0) shell.openExternal(release.htmlUrl || `https://github.com/${appUpdater.REPO}/releases/latest`);
-    });
-    return { ok: false, reason: 'no-bundle', release };
-  }
-
-  const sizeMB = asset.size ? (asset.size / 1048576).toFixed(1) : '?';
-  const detail =
-    `将通过 ${asset.name}（约 ${sizeMB} MB）整包更新到 v${release.version}。\n` +
-    '整个 App（含程序与业务代码）都会替换为新版本，班级与学生数据不受影响。\n' +
-    `安装位置：${bundle}\n\n是否现在更新？`;
-
-  const confirm = await dialog.showMessageBox({
-    type: 'question',
-    title: '发现新版本',
-    message: `发现新版本 v${release.version}`,
-    detail,
-    buttons: ['立即更新', '稍后'],
-    defaultId: 0,
-    cancelId: 1
-  });
-  if (confirm.response !== 0) return { ok: false, reason: 'cancelled', release };
-
-  updateBusy = true;
-  const progress = makeProgressHandler();
-  try {
-    const result = await appUpdater.applyMacUpdate({
-      release,
-      targetBundle: bundle,
-      onProgress: progress.onProgress
-    });
-
-    if (!result.ok) {
-      // dmg 替换失败但有 .pkg 时，自动改用系统安装器兜底
-      if (release.macPkg) {
-        clearUpdateProgress();
-        const fallback = await dialog.showMessageBox({
-          type: 'warning',
-          title: '整包替换失败',
-          message: `用 .dmg 更新到 v${release.version} 失败`,
-          detail: (result.error || '未知错误') +
-            '\n\n可以改用系统安装器（.pkg）安装，需要输入管理员密码。是否继续？',
-          buttons: ['改用安装器', '打开发布页', '取消'],
-          defaultId: 0,
-          cancelId: 2
-        });
-        if (fallback.response === 0) {
-          return await checkUpdateMacPkg(appUpdater, release, localVersion, opts);
-        }
-        if (fallback.response === 1) {
-          shell.openExternal(release.htmlUrl || `https://github.com/${appUpdater.REPO}/releases/latest`);
-        }
-        return { ok: false, reason: 'apply-failed', error: result.error };
-      }
-
-      dialog.showMessageBox({
-        type: 'error',
-        title: '更新失败',
-        message: `整包更新到 v${release.version} 失败`,
-        detail: (result.error || '未知错误') +
-          '\n\n可到项目主页手动下载 .dmg 安装包覆盖安装（数据不会丢失）。',
-        buttons: ['打开发布页', '关闭'],
-        defaultId: 0,
-        cancelId: 1
-      }).then(({ response }) => {
-        if (response === 0) shell.openExternal(release.htmlUrl || `https://github.com/${appUpdater.REPO}/releases/latest`);
-      });
-      return { ok: false, reason: 'apply-failed', error: result.error };
-    }
-
-    clearUpdateProgress();
-    // 新 App 内已带最新业务代码，清掉部署指针让下次启动重建
-    try {
-      require('./lib/deployment').reset(app.getPath('userData'));
-    } catch { /* 忽略 */ }
-
-    const restart = await dialog.showMessageBox({
-      type: 'question',
-      title: '更新完成',
-      message: `已更新到 v${release.version}`,
-      detail: '重启 App 后新版本才会生效，是否现在重启？',
-      buttons: ['立即重启', '稍后手动重启'],
-      defaultId: 0,
-      cancelId: 1
-    });
-    if (restart.response === 0) relaunchApp();
-    return { ok: true, version: release.version, mode: 'dmg', bundle: result.bundle, needsRestart: true };
-  } catch (err) {
-    dialog.showErrorBox('更新失败', (err && err.message) || '未知错误');
-    return { ok: false, reason: 'apply-failed', error: err && err.message };
-  } finally {
-    updateBusy = false;
-    clearUpdateProgress();
-  }
-}
-
-/**
- * macOS 整包更新（.pkg 兜底）
- *   dmg 不可用时（例如只发布了 pkg，或替换 .app 失败）改走系统安装器，
- *   由 Installer 申请管理员权限完成安装。
  */
 async function checkUpdateMacPkg(appUpdater, release, localVersion, opts) {
   const asset = release.macPkg || release.macAsset;
@@ -790,9 +651,9 @@ async function checkUpdateMacPkg(appUpdater, release, localVersion, opts) {
     title: '发现新版本',
     message: `发现新版本 v${release.version}`,
     detail:
-      `将通过安装器包 ${asset.name}（约 ${sizeMB} MB）更新。\n` +
-      '点击「下载并安装」后会打开系统安装器，按提示输入管理员密码即可完成更新。\n' +
-      '班级与学生数据不受影响。\n\n是否现在更新？',
+      `将下载安装器包 ${asset.name}（约 ${sizeMB} MB）并整包更新到 v${release.version}。\n` +
+      '整个 App（含程序与业务代码）都会替换为新版本，班级与学生数据不受影响。\n' +
+      '点击「下载并安装」后会打开系统安装器，按提示输入管理员密码即可完成更新。\n\n是否现在更新？',
     buttons: ['下载并安装', '稍后'],
     defaultId: 0,
     cancelId: 1
@@ -804,21 +665,29 @@ async function checkUpdateMacPkg(appUpdater, release, localVersion, opts) {
   try {
     const result = await appUpdater.applyMacUpdate({
       release,
-      targetBundle: currentBundlePath(),
       onProgress: progress.onProgress,
-      force: 'pkg',                                 // 明确走安装器包，不会又选回 dmg
       openInstaller: async pkgPath => shell.openPath(pkgPath)
     });
 
     if (!result.ok) {
-      dialog.showErrorBox('更新失败', (result.error || '未知错误') +
-        '\n\n可到项目主页手动下载 .pkg 安装包。');
+      clearUpdateProgress();
+      dialog.showMessageBox({
+        type: 'error',
+        title: '更新失败',
+        message: `更新到 v${release.version} 失败`,
+        detail: (result.error || '未知错误') +
+          '\n\n可到项目主页手动下载 .pkg 安装包安装（数据不会丢失）。',
+        buttons: ['打开发布页', '关闭'],
+        defaultId: 0,
+        cancelId: 1
+      }).then(({ response }) => {
+        if (response === 0) shell.openExternal(release.htmlUrl || `https://github.com/${appUpdater.REPO}/releases/latest`);
+      });
       return { ok: false, reason: 'apply-failed', error: result.error };
     }
 
     clearUpdateProgress();
-    // pkg 由系统安装器接管，这里只提示用户稍后重启
-    // 先把部署指针清掉：新 App 安装后自带最新业务代码，下次启动会从新种子重建
+    // 新 App 内已带最新业务代码，清掉部署指针让下次启动从新种子重建
     try {
       require('./lib/deployment').reset(app.getPath('userData'));
     } catch { /* 忽略 */ }
@@ -826,9 +695,9 @@ async function checkUpdateMacPkg(appUpdater, release, localVersion, opts) {
     dialog.showMessageBox({
       type: 'info',
       title: '安装包已打开',
-      message: `已下载 v${release.version} 的安装包`,
+      message: `已下载 v${release.version} 的安装器包`,
       detail: '请在打开的安装器窗口里按提示完成安装，安装完成后重新打开 App 即可。'
-    }).then(({ response }) => { /* 仅提示 */ });
+    });
 
     return { ok: true, version: release.version, mode: 'pkg', needsInstaller: true };
   } catch (err) {
@@ -1088,9 +957,6 @@ app.on('second-instance', () => {
 });
 
 app.whenReady().then(async () => {
-  // 清理上次整包更新残留的旧 App 备份（仅 macOS）
-  cleanupBundleBackups();
-
   // 必须在启动后端之前：确定本次运行使用的业务目录（可写部署目录）
   initDeployment();
 
