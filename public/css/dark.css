@@ -1,0 +1,526 @@
+/* ============================================================
+   深色模式 —— 跟随系统（prefers-color-scheme: dark）
+   ============================================================
+   设计原则
+   ----------
+   1. 只覆盖「中性色」：底色、卡片面、边框、文字、阴影。
+      主题色（--primary / --secondary / --accent1~3 以及 *-soft）
+      在深色下保持原样 —— 它们是品牌色，在深底上对比度反而更好，
+      且换色会导致 Win / Mac / 各页面观感不一致。
+   2. 全部写成 @media (prefers-color-scheme: dark)，不使用任何 JS。
+      因此天然「跟随系统」：系统切到深色页面即刻变深，切回浅色即刻恢复，
+      不需要监听事件，也不存在首屏闪白（浏览器在首次绘制前就已应用该媒体查询）。
+   3. 前 3 个规则块定义的是「原本不存在的变量」。
+      --card-bg / --input-bg / --text-secondary / --bg-light 在亮色模式下
+      从未被定义，各处只靠 var(--x, #fff) 的 fallback 拿到亮色值。
+      在这里补上定义后，那 21 处写法会自动跟着变深，无需逐条改写。
+   4. 之后各块是「定点覆盖」，用于修正那些写死了亮色字面值的规则。
+      全部带 @media 包裹，仅深色模式生效，浅色模式零影响。
+
+   引入方式：所有页面在最后一个业务 CSS 之后引入本文件，
+   利用「同优先级、后出现者胜出」覆盖前面对应的声明。
+   ============================================================ */
+
+@media (prefers-color-scheme: dark) {
+
+  /* ============================================================
+     一、变量层：覆盖中性色 + 补齐 4 个此前未定义的变量
+     ============================================================ */
+
+  :root {
+    /* —— 中性面 —— */
+    --white: #1B2230;          /* 原先的「卡片白」→ 深色卡片面 */
+    --light: #12171F;          /* 原先的「页面浅底」→ 页面底色 */
+    --border: #2C3546;         /* 原先的浅蓝灰描边 → 深色描边 */
+
+    /* —— 文字 —— */
+    --text: #E4EAF3;           /* 主文字：深底上接近白 */
+    --text-light: #93A1B5;     /* 次要文字 */
+
+    /* —— 补充：亮色模式下未定义、仅靠 fallback 的变量 —— */
+    --card-bg: #1B2230;        /* 卡片/弹窗面 */
+    --input-bg: #232B3B;       /* 输入框底色 */
+    --text-secondary: #A9B6C8; /* 与 --text-light 呼应，略亮一档 */
+    --bg-light: #232B3B;       /* 浅灰底块（统计块、占位区） */
+
+    /* 让浏览器把滚动条、默认控件、焦点环等原生 UI 也切到深色 */
+    color-scheme: dark;
+  }
+
+  /* 主题色微调：只提亮「soft」一档的按钮底色。
+     亮色下 #FF7A96 当底色、白字尚可；深色下仍是 vivid 亮色，
+     维持不变即可，这里不做改动以保持品牌一致性。 */
+
+  /* 阴影：深色下黑色阴影几乎不可见，改为更深的黑并加大不透明度 */
+  body {
+    background-color: var(--light);
+    color: var(--text);
+  }
+
+  /* ============================================================
+     二、通用组件（style.css 覆盖）
+     ============================================================ */
+
+  /* —— 卡片 —— */
+  .card {
+    background-color: var(--white);
+    border-color: var(--border);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  }
+
+  .card:hover {
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+  }
+
+  .card-header {
+    border-bottom-color: var(--border);
+  }
+
+  /* —— 按钮：白底按钮在深色下要变成「深灰底 + 亮字」 —— */
+  .btn-white {
+    background-color: var(--input-bg);
+    color: var(--text);
+    box-shadow: 0 6px 15px rgba(0, 0, 0, 0.35);
+  }
+
+  .btn-white:hover {
+    background-color: #2C3546;
+    box-shadow: 0 8px 18px rgba(0, 0, 0, 0.45);
+  }
+
+  /* —— 输入框 —— */
+  .form-control {
+    background-color: var(--input-bg);
+    border-color: var(--border);
+    color: var(--text);
+  }
+
+  .form-control::placeholder {
+    color: #6F7D91;
+  }
+
+  .form-control:focus {
+    border-color: var(--secondary);
+    background-color: #283143;
+  }
+
+  /* 下拉框选项（原生 select 弹层由系统渲染，这里保证控件本体正确） */
+  select.form-control option {
+    background-color: var(--input-bg);
+    color: var(--text);
+  }
+
+  /* —— 标签页 —— */
+  .tabs {
+    background: var(--white);
+  }
+
+  .tab-btn {
+    background: var(--white);
+    color: var(--text);
+  }
+
+  .tab-btn:hover {
+    background: var(--input-bg);
+  }
+
+  .tab-btn.active {
+    background: var(--input-bg);
+    color: var(--primary);
+  }
+
+  .tab-content {
+    background: var(--white);
+  }
+
+  /* —— 学生 / 小组卡片 —— */
+  .student-list,
+  .group-students {
+    background: var(--white);
+    border-color: var(--border);
+  }
+
+  .student-card-inner,
+  .group-students .student-card-inner {
+    background: var(--white);
+    border-color: var(--border);
+  }
+
+  .group-students .student-card-inner:hover {
+    background-color: var(--input-bg);
+  }
+
+  .group-card {
+    background: var(--white);
+    border-color: var(--border);
+  }
+
+  .group-students {
+    background: var(--input-bg);
+    border-color: var(--border);
+  }
+
+  /* —— 排行榜 —— */
+  .leaderboard-item {
+    background: var(--white);
+    border-color: var(--border);
+  }
+
+  .leaderboard-item:hover {
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+  }
+
+  .rank-badge-other {
+    background: var(--input-bg);
+    color: var(--text);
+  }
+
+  /* —— 规则条目 ——
+     正/负向规则的浅色底 rgba 是「加色」的，深色下要压暗才有层次 */
+  .rule-item {
+    background: var(--white);
+    border-color: var(--border);
+  }
+
+  .rule-item.positive {
+    background-color: rgba(38, 208, 124, 0.14);
+  }
+
+  .rule-item.negative {
+    background-color: rgba(255, 43, 84, 0.14);
+  }
+
+  .rule-item.dragging {
+    background: var(--input-bg);
+  }
+
+  .rule-item:hover {
+    box-shadow: 0 5px 15px rgba(0, 0, 0, 0.35);
+  }
+
+  /* —— 商店 —— */
+  .shop-item {
+    background: var(--white);
+    box-shadow: 0 8px 15px rgba(0, 0, 0, 0.4);
+  }
+
+  .shop-item:hover {
+    box-shadow: 0 12px 20px rgba(0, 0, 0, 0.5);
+  }
+
+  .edit-shop-item-btn {
+    background: rgba(35, 43, 59, 0.85);
+    color: var(--text);
+    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.4);
+  }
+
+  .edit-shop-item-btn:hover {
+    background: var(--input-bg);
+  }
+
+  .shop-modal-item {
+    background: var(--input-bg);
+  }
+
+  .shop-modal-item:hover:not(.disabled) {
+    box-shadow: 0 5px 10px rgba(0, 0, 0, 0.35);
+  }
+
+  /* —— 弹窗 —— */
+  .modal {
+    background: rgba(0, 0, 0, 0.72);
+  }
+
+  .modal-content {
+    background: var(--white);
+    box-shadow: 0 15px 40px rgba(0, 0, 0, 0.6);
+  }
+
+  .modal-header {
+    background: var(--white);
+    border-bottom-color: var(--border);
+  }
+
+  .modal-footer {
+    border-top-color: var(--border);
+  }
+
+  .modal-body .student-select-list,
+  .modal-body .history-list {
+    background: transparent;
+  }
+
+  /* —— 历史记录条目 —— */
+  .history-item {
+    border-bottom-color: var(--border);
+  }
+
+  /* —— 拖拽占位 —— */
+  .student-list.drag-over,
+  .group-students.drag-over {
+    background: rgba(79, 194, 248, 0.1);
+  }
+
+  /* —— 空状态 / 提示文字 ——
+     .empty-state / .no-data 在模板中并未使用，这里只保留真实存在的类，
+     避免堆叠无效选择器。 */
+  .text-muted {
+    color: var(--text-light);
+  }
+
+  /* —— 头像底色：color-mix 里混的是 white，深色下要改成暗面 —— */
+  .student-avatar.male,
+  .leaderboard-avatar.male {
+    background: color-mix(in srgb, var(--boy) 62%, #0E131A);
+  }
+
+  .student-avatar.female,
+  .leaderboard-avatar.female {
+    background: color-mix(in srgb, var(--girl) 62%, #0E131A);
+  }
+
+  /* ============================================================
+     三、顶部导航（layout.css / header-nav.css）
+     ============================================================ */
+
+  .header {
+    background: transparent;
+  }
+
+  .header-more-menu,
+  html.page-index .header-more-menu {
+    background: var(--white);
+    border-color: var(--border);
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.6);
+  }
+
+  html.page-index .header-controls .btn:hover,
+  html.page-index .header-more-menu .btn:hover,
+  html.page-index .header-more-item:hover {
+    background: var(--input-bg);
+  }
+
+  .nav-bar .btn,
+  html.page-index .header-more-menu .btn,
+  html.page-index .header-more-item {
+    background: transparent;
+    color: var(--text);
+  }
+
+  /* 导航状态徽章等静态元素 —— 模板中无 .nav-badge / .status-badge，
+     这里移除无效选择器。 */
+
+  /* ============================================================
+     四、管理后台（admin.css）
+     ============================================================ */
+
+  .admin-badge {
+    background: var(--input-bg);
+    color: var(--text);
+    border-color: var(--border);
+  }
+
+  /* admin.css 里靠 fallback 的软色（已由变量层覆盖），这里只补真实存在的硬编码处 */
+  .stat-card {
+    background: var(--white);
+    border-color: var(--border);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+  }
+
+  .stat-card:hover {
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+  }
+
+  /* .update-progress / .update-hint code 用的是 var(--bg-light)，
+     已由变量层定义，无需在此重复覆盖。 */
+
+  /* ============================================================
+     五、初始化向导（setup.css）
+     ============================================================ */
+
+  /* 页面渐变底：亮色是 #f6f8ff → #eef3ff → #f9f6ff，深色换成冷调暗渐变 */
+  body.setup-page {
+    background: linear-gradient(160deg, #10151C 0%, #131A24 40%, #0F141B 100%);
+  }
+
+  .setup-card {
+    background: var(--card-bg);
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+  }
+
+  /* setup.css 中两处纯白 `background: #fff`：引导文本域与预览 chip */
+  .setup-field select,
+  .setup-field textarea {
+    background: var(--input-bg);
+    color: var(--text);
+    border-color: var(--border);
+  }
+
+  .paste-preview {
+    background: var(--light);
+    color: var(--text-secondary);
+  }
+
+  .paste-preview .chip {
+    background: var(--input-bg);
+    border-color: var(--border);
+    color: var(--text-secondary);
+  }
+
+  .paste-preview .chip.male { border-color: #4A6FA5; color: #8AB6F0; }
+  .paste-preview .chip.female { border-color: #A05A78; color: #F0A0C0; }
+
+  .setup-step .step-dot {
+    background: var(--input-bg);
+    border-color: var(--border);
+    color: var(--text-light);
+  }
+
+  /* ============================================================
+     六、登录页（login.html 内联样式）
+     ============================================================ */
+
+  body.login-page {
+    background: #0E131A;
+  }
+
+  .login-card {
+    background: var(--card-bg);
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.65);
+  }
+
+  .login-error {
+    background: rgba(231, 76, 60, 0.16);
+    color: #FF8B7F;
+    border-color: rgba(231, 76, 60, 0.4);
+  }
+
+  .login-tab:not(.active) {
+    background: var(--input-bg);
+    color: var(--text-secondary);
+  }
+
+  /* ============================================================
+     七、语音页（voice.css）
+     ============================================================ */
+
+  .voice-header,
+  .voice-card {
+    background: var(--white);
+    border-color: var(--border);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+  }
+
+  .voice-card-header {
+    border-bottom-color: var(--border);
+  }
+
+  /* ============================================================
+     八、早读加分页（zaodu.css）—— 暖色卡通风转深色暖调
+
+     注意：zaodu.css 是「独立页面体系」，它与 style.css 大量重名
+     （.card-header / .student-card / .student-name / .container /
+       .app-footer），一旦不加作用域限定，深色规则会顺着类名泄漏到
+     首页与后台，把首页卡片描边、学生卡片底色一并改掉。
+     因此本段所有规则统一加 `body.zaodu-page` 前缀，只在早读页生效。
+     ============================================================ */
+
+  body.zaodu-page {
+    background: linear-gradient(145deg, #1A1611 0%, #221A12 100%);
+  }
+
+  body.zaodu-page .container {
+    background: rgba(38, 32, 24, 0.75);
+    box-shadow: 0 20px 35px rgba(0, 0, 0, 0.5),
+                inset 0 1px 4px rgba(120, 96, 60, 0.35);
+  }
+
+  body.zaodu-page .auth-banner.guest {
+    background: rgba(232, 184, 122, 0.16);
+    color: #E8B87A;
+    border-color: rgba(232, 184, 122, 0.5);
+  }
+
+  body.zaodu-page .auth-banner.admin {
+    background: rgba(120, 200, 120, 0.16);
+    color: #8FD48F;
+    border-color: rgba(120, 200, 120, 0.45);
+  }
+
+  body.zaodu-page .auth-banner .banner-link { color: #E8B87A; }
+  body.zaodu-page .auth-banner .banner-link:hover { color: #F5D3A8; }
+
+  body.zaodu-page .cute-btn {
+    background: #2E2419;
+    color: #F0A868;
+    box-shadow: 0 3px 0 #4A3A28;
+  }
+
+  body.zaodu-page .cute-btn:active { box-shadow: 0 1px 0 #4A3A28; }
+
+  body.zaodu-page .sort-btn { background: #33281B; color: #E8A662; box-shadow: 0 3px 0 #52402A; }
+  body.zaodu-page .reset-btn { background: #33241A; color: #EE9060; box-shadow: 0 3px 0 #53382A; }
+  body.zaodu-page .export-btn { background: #232B21; color: #9DC489; box-shadow: 0 3px 0 #3D4C36; }
+
+  /* 班级 / 人数小徽章：浅奶黄底 #ffdd99 → 半透明深棕底 */
+  body.zaodu-page .badge {
+    background-color: rgba(255, 221, 153, 0.14);
+    color: #F0C089;
+    box-shadow: inset 0 -1px 0 rgba(255, 224, 163, 0.18),
+                0 4px 8px rgba(0, 0, 0, 0.35);
+  }
+
+  /* 学生卡片：奶白半透明 → 暖深半透明 */
+  body.zaodu-page .student-card {
+    background: rgba(48, 40, 30, 0.92);
+    box-shadow: 0 5px 8px -3px rgba(0, 0, 0, 0.5),
+                0 0 0 1px rgba(255, 249, 230, 0.08) inset,
+                0 0 0 1.5px rgba(255, 221, 176, 0.16) inset;
+  }
+
+  body.zaodu-page .student-card:hover {
+    background: #3A2F22;
+    box-shadow: 0 8px 12px -5px rgba(0, 0, 0, 0.6);
+  }
+
+  body.zaodu-page .card-header {
+    border-bottom-color: rgba(255, 224, 181, 0.24);
+  }
+
+  body.zaodu-page .student-name { color: #F2DCC4; }
+
+  body.zaodu-page .score-area { background: rgba(60, 46, 32, 0.9); }
+
+  body.zaodu-page .btn-point {
+    background: #3E2F20;
+    color: #F0C89A;
+    box-shadow: 0 2px 0 #6B4E32;
+  }
+
+  body.zaodu-page .btn-point.minus { background: #3A241A; color: #F0A07A; }
+  body.zaodu-page .btn-point.plus { background: #3E331A; color: #F5CC84; }
+  body.zaodu-page .btn-point:active { box-shadow: 0 0 0 #6B4E32; }
+
+  body.zaodu-page .footer-note,
+  body.zaodu-page .app-footer a { color: #B8895C; }
+
+  body.zaodu-page .app-footer { border-top-color: rgba(184, 137, 92, 0.4); }
+  body.zaodu-page .app-footer a:hover { color: #E8B87A; }
+
+  body.zaodu-page ::-webkit-scrollbar { background: #221A12; }
+  body.zaodu-page ::-webkit-scrollbar-thumb { background: #6B4E32; }
+
+  /* ============================================================
+     九、兜底：全局滚动条与选中色
+     ============================================================ */
+
+  ::-webkit-scrollbar { width: 10px; }
+  ::-webkit-scrollbar-track { background: var(--light); }
+  ::-webkit-scrollbar-thumb { background: #3A4458; border-radius: 20px; }
+  ::-webkit-scrollbar-thumb:hover { background: #4A5568; }
+
+  ::selection {
+    background: rgba(255, 43, 84, 0.35);
+    color: var(--text);
+  }
+}

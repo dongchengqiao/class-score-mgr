@@ -173,6 +173,10 @@
     }
     @keyframes spin { to { transform: rotate(360deg); } }
   </style>
+  <!-- 深色模式：跟随系统（prefers-color-scheme）。
+       必须放在内联 <style> 之后 —— 两者选择器优先级相同（body.login-page），
+       靠文档顺序决胜负，放前面会被上面的 body.login-page 背景色覆盖。 -->
+  <link rel="stylesheet" href="css/dark.css">
 </head>
 <body class="theme-vibrant login-page">
   <div class="login-container">
