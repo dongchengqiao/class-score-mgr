@@ -92,6 +92,16 @@ jobs:
             echo ""
             echo "桌面版首次启动可选择「离线使用」（内置服务，数据保存在本机）或「连接已有服务器」。"
             echo ""
+            echo "#### Windows 单文件版打不开？"
+            echo ""
+            echo "如果双击 \`*-portable.exe\` 后弹出「**由于找不到 ffmpeg.dll，无法继续执行代码**」，"
+            echo "说明杀毒软件（多为 Windows Defender）在自解压过程中把该 DLL 隔离了，**不是包损坏**。"
+            echo "任选一种处理："
+            echo ""
+            echo "1. 改用同架构的 \`*-setup.exe\` 安装版（装完即可正常使用，支持自动更新）；"
+            echo "2. 把 Windows Defender 的「排除项」加上 \`%TEMP%\` 或该 exe 所在目录，再运行单文件版；"
+            echo "3. 用 \`SHA256SUMS.txt\` 校验下载是否完整（Windows：\`certutil -hashfile <文件> SHA256\`）。"
+            echo ""
             echo "📖 [查看完整更新日志](${{ github.server_url }}/${{ github.repository }}/blob/${{ steps.vars.outputs.tag }}/update.md)"
           } >> release_notes.md
           echo "--- 更新日志预览 ---"
@@ -246,6 +256,26 @@ jobs:
         shell: bash
         run: ls -lh electron/dist/
 
+      # 校验 win-unpacked 里的 Electron 运行时是否完整。
+      #
+      # setup.exe 与 portable.exe 压缩的是**同一份 win-unpacked**：
+      #   - installer.nsi  → extractEmbeddedAppPackage → 解压 win-unpacked
+      #   - portable.nsi   → File /r "${APP_DIR_x}\*.*"  → 解压 win-unpacked
+      # 所以这里校验 win-unpacked 等于同时校验两种产物。
+      #
+      # 必须有这步：portable.nsi 里写死了 `CRCCheck off`，自解压外壳不校验
+      # 载荷完整性（7z 分支连解压失败都不报错）。若 CI 上取到的 Electron
+      # 运行时不完整，打出的包会静默缺失 ffmpeg.dll 等文件，用户双击后看到
+      # 的却是「由于找不到 ffmpeg.dll，无法继续执行代码」。
+      #
+      # 注：v1.0.6 的实测结论是**包本身完好**（解出的 ffmpeg.dll 与官方
+      # Electron 33.4.11 逐字节一致），真实故障是 Windows Defender 在解压到
+      # %TEMP% 后隔离了该 DLL。此步的作用是保证「包本身」这一环永不出错。
+      - name: 校验 Windows 运行时完整性
+        if: matrix.platform == 'win'
+        shell: bash
+        run: node scripts/verify-windows-payload.js
+
       - name: 清理中间产物
         shell: bash
         run: rm -f electron/dist/*.blockmap
@@ -257,6 +287,17 @@ jobs:
       - name: 移除双架构合并包
         shell: bash
         run: node scripts/prune-windows-artifacts.js
+
+      # 生成 SHA256 校验清单，随发布一起上传。
+      #
+      # 为什么需要：portable.nsi 里是 `CRCCheck off`，自解压外壳**不校验**
+      # 载荷完整性。用户下载 79MB 的 exe 时若被网络截断，双击不会有任何
+      # 「文件损坏」提示，而是解压出残缺目录后弹「由于找不到 ffmpeg.dll，
+      # 无法继续执行代码」——极难自查。有了校验清单，用户可一条命令确认
+      # 自己下载的文件是否与发布时逐字节一致。
+      - name: 生成校验清单（SHA256）
+        shell: bash
+        run: node scripts/generate-checksums.js
 
       - name: 发布桌面版产物
         uses: softprops/action-gh-release@v3
@@ -272,5 +313,6 @@ jobs:
             electron/dist/*.pkg
             electron/dist/*.zip
             electron/dist/latest*.yml
+            electron/dist/SHA256SUMS.txt
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

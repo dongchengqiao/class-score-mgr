@@ -264,6 +264,11 @@ Release 中的桌面版产物按架构命名，`electron/lib/app-updater.js` 会
 | `*-x64-setup.exe` / `*-arm64-setup.exe` | 分架构安装包，手动下载安装用 |
 | `*-x64-portable.exe` / `*-arm64-portable.exe` | 分架构免安装单文件版（手动下载用） |
 | `*-mac-<版本>-x64.pkg` / `*-mac-<版本>-arm64.pkg` | **macOS 唯一产物**：安装器包，桌面版「检查更新」下载后交给系统安装器安装 |
+| `SHA256SUMS.txt` | 上述所有 `.exe` / `.pkg` / `.zip` 的 SHA256 校验清单 |
+
+> ✅ **下载后建议校验完整性。** Release 附带 `SHA256SUMS.txt`，Windows 上用 `certutil -hashfile <文件> SHA256`、macOS/Linux 上用 `shasum -a 256 <文件>` 对比即可。CI 在打包 Windows 产物后还会执行 `scripts/verify-windows-payload.js`，确认 `ffmpeg.dll`、`libEGL.dll`、`libGLESv2.dll`、`d3dcompiler_47.dll`、`icudtl.dat`、`resources.pak`、`locales/` 等 Electron 运行时文件齐全，缺失则构建直接失败。
+
+> ⚠️ **Windows 单文件版报「找不到 ffmpeg.dll」不是包损坏。** 单文件版（portable.exe）运行时会自解压到 `%TEMP%` 再启动，杀毒软件（多为 Windows Defender）可能在解压瞬间隔离 `ffmpeg.dll`；由于自解压外壳写死了 `CRCCheck off`、且 7z 分支不校验解压结果，这一失败**不会弹出任何提示**。处理办法：改用同架构的 `*-setup.exe` 安装版，或把 `%TEMP%` / 程序目录加入 Defender 排除项。
 
 > ⚠️ **服务器包必须与 macOS 产物的文件名可区分。** GitHub 的 `releases.assets` 按**文件名
 字典序**返回，而 `-` 排在 `.` 之前，因此 macOS 产物若沿用 `class-score-mgr-<版本>-<架构>.zip`

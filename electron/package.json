@@ -1,7 +1,7 @@
 {
   "name": "class-score-mgr-desktop",
   "productName": "班级积分管理",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "班级积分管理系统 · 桌面版",
   "main": "main.js",
   "private": true,
@@ -12,7 +12,7 @@
     "start": "node ../scripts/prepare-electron-app.js && electron stage",
     "dist": "node ../scripts/prepare-electron-app.js && electron-builder --config electron-builder.yml --publish never",
     "dist:mac": "node ../scripts/prepare-electron-app.js && electron-builder --config electron-builder.yml --mac --x64 --arm64 --publish never",
-    "dist:win": "node ../scripts/prepare-electron-app.js && electron-builder --config electron-builder.yml --win --x64 --arm64 --publish never && node ../scripts/prune-windows-artifacts.js"
+    "dist:win": "node ../scripts/prepare-electron-app.js && electron-builder --config electron-builder.yml --win --x64 --arm64 --publish never && node ../scripts/verify-windows-payload.js && node ../scripts/prune-windows-artifacts.js"
   },
   "dependencies": {
     "electron-updater": "^6.3.9"

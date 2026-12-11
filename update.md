@@ -3,6 +3,33 @@
 > 本文件既作为 GitHub Release 的更新日志，也被管理后台的「版本更新」面板读取。
 > 发布新版本时，请在文件顶部按 `## vX.Y.Z` 格式新增一节，并同步修改 `package.json` 的 `version`。
 
+## v1.0.7
+
+### ✨ 新增
+
+- **深色模式（跟随系统）**：所有页面新增 `public/css/dark.css`，通过
+  `@media (prefers-color-scheme: dark)` 自动跟随系统主题，无需手动切换。
+  - 覆盖登录页、主界面、管理后台、语音播报、初始设置、早读加分等全部页面。
+  - 浅色模式的外观保持不变。
+
+### 🔧 修复
+
+- **Windows 单文件版（portable.exe）「找不到 ffmpeg.dll」**：
+  - 已逐层验证 v1.0.6 的发布包完好——内嵌的 `ffmpeg.dll` 与官方 Electron 33.4.11
+    运行时逐字节一致（SHA256 `4fcdedbc…4149cfcbc`），文件大小也与发布登记值完全相符。
+  - 真实原因是杀毒软件（多为 Windows Defender）在自解压到 `%TEMP%` 的瞬间隔离了该
+    DLL；而自解压外壳使用了 `CRCCheck off`，不会校验内容，因此**不会报任何错误**。
+  - 处理办法：改用同架构的 `*-setup.exe` 安装版，或把 `%TEMP%` / 程序目录加入
+    Defender 排除项后重试单文件版。
+
+### 🛡 改进
+
+- **发布产物新增 `SHA256SUMS.txt`**：所有 `.exe` / `.pkg` / `.zip` 均给出 SHA256，
+  下载后可自行校验完整性（Windows 用 `certutil -hashfile <文件> SHA256`）。
+- **CI 新增 Windows 运行时完整性断言**：打包后自动校验 `ffmpeg.dll`、`libEGL.dll`、
+  `libGLESv2.dll`、`icudtl.dat`、`resources.pak`、`locales/` 等文件，缺失即构建失败，
+  避免残缺的包被发布出去。
+
 ## v1.0.6
 
 ### ✨ 新增
