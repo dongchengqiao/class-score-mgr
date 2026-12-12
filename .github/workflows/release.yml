@@ -164,6 +164,15 @@ jobs:
           cd ..
           ls -lh dist/
 
+      # 把产物传成 workflow artifact，供最后的 checksums job 统一算哈希
+      #（这个 job 看不到 Windows / macOS 的产物，反之亦然）。
+      - name: 保存服务器版产物
+        uses: actions/upload-artifact@v6
+        with:
+          name: dist-server
+          path: dist/
+          retention-days: 3
+
       - name: 创建 GitHub Release
         uses: softprops/action-gh-release@v3
         with:
@@ -288,16 +297,16 @@ jobs:
         shell: bash
         run: node scripts/prune-windows-artifacts.js
 
-      # 生成 SHA256 校验清单，随发布一起上传。
-      #
-      # 为什么需要：portable.nsi 里是 `CRCCheck off`，自解压外壳**不校验**
-      # 载荷完整性。用户下载 79MB 的 exe 时若被网络截断，双击不会有任何
-      # 「文件损坏」提示，而是解压出残缺目录后弹「由于找不到 ffmpeg.dll，
-      # 无法继续执行代码」——极难自查。有了校验清单，用户可一条命令确认
-      # 自己下载的文件是否与发布时逐字节一致。
-      - name: 生成校验清单（SHA256）
-        shell: bash
-        run: node scripts/generate-checksums.js
+      # 把产物传成 workflow artifact，供最后的 checksums job 统一算哈希。
+      # 注意：**不要**在这里生成 SHA256SUMS.txt —— 本 job 的 dist/ 里只有
+      # 本平台的产物，两个矩阵 job 各自生成会互相覆盖，最终清单只覆盖一部分
+      #（v1.0.7 就是这样漏掉了 .pkg 与服务器版 .zip）。
+      - name: 保存桌面版产物
+        uses: actions/upload-artifact@v6
+        with:
+          name: dist-${{ matrix.platform }}
+          path: electron/dist/
+          retention-days: 3
 
       - name: 发布桌面版产物
         uses: softprops/action-gh-release@v3
@@ -313,6 +322,64 @@ jobs:
             electron/dist/*.pkg
             electron/dist/*.zip
             electron/dist/latest*.yml
-            electron/dist/SHA256SUMS.txt
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # ----------------------------------------------------------
+  # 4) 汇总 SHA256 校验清单
+  #
+  # 为什么单独一个 job：服务器版、Windows、macOS 分属三个 job，
+  # 每个 job 的产物目录里只有自己的文件。要生成**覆盖全部产物**的
+  # 清单，必须在所有 job 结束后统一收集再算。
+  #
+  # 为什么需要清单：portable.nsi 里是 `CRCCheck off`，自解压外壳
+  # **不校验**载荷完整性。用户下载 79MB 的 exe 时若被网络截断，双击
+  # 不会有任何「文件损坏」提示，而是解压出残缺目录后弹「由于找不到
+  # ffmpeg.dll，无法继续执行代码」——极难自查。有了一份逐字节的清单，
+  # 用户一条命令即可确认自己下载的文件是否与发布时完全一致。
+  # ----------------------------------------------------------
+  checksums:
+    name: 生成 SHA256 校验清单
+    needs: [version, release, desktop]
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v5
+
+      - name: 配置 Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: 取回服务器版产物
+        uses: actions/download-artifact@v7
+        with:
+          name: dist-server
+          path: all
+
+      - name: 取回 Windows 产物
+        uses: actions/download-artifact@v7
+        with:
+          name: dist-win
+          path: all
+
+      - name: 取回 macOS 产物
+        uses: actions/download-artifact@v7
+        with:
+          name: dist-mac
+          path: all
+
+      - name: 生成校验清单
+        run: CSM_DIST_DIR=all CSM_EXPECT_KINDS=1 node scripts/generate-checksums.js
+
+      - name: 上传校验清单到 Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.version.outputs.tag }}
+          name: ${{ needs.version.outputs.tag }}
+          draft: false
+          prerelease: false
+          generate_release_notes: false
+          files: all/SHA256SUMS.txt
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

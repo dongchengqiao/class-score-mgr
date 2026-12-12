@@ -1177,7 +1177,12 @@ body.multi-select-mode .student-card .multi-select-checkbox { display: block; }
 /* ======= 学生选择列表 ======= */
 .student-select-list {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  /*
+   * 每列至少 180px，550px 宽的弹窗里自然排成 2 列。
+   * 原来固定 3 列时每列只有约 150px，可用给名字的宽度不足 60px，
+   * 4 个字的名字（如「金叶瑞轩」）会被挤成两行。
+   */
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
   gap: 15px;
   max-height: 400px;
   overflow-y: auto;
@@ -1199,28 +1204,41 @@ body.multi-select-mode .student-card .multi-select-checkbox { display: block; }
   padding: 10px;
   cursor: pointer;
   width: 100%;
+  min-width: 0;
   align-items: center;
 }
-.student-select-checkbox { margin-right: 10px; }
+.student-select-checkbox { margin-right: 10px; flex: 0 0 auto; }
 
 .student-select-info {
   display: flex;
   align-items: center;
   gap: 10px;
   width: 100%;
+  /* 允许子元素收缩到内容宽度以下，否则长名字会撑破卡片宽度 */
+  min-width: 0;
 }
 
 .student-select-avatar {
   width: 40px; height: 40px;
+  /* 固定不参与压缩：原来长名字会把头像横向挤扁成椭圆 */
+  flex: 0 0 40px;
   border-radius: 50%;
   display: flex;
   justify-content: center;
   align-items: center;
   color: white;
   font-weight: 700;
+  overflow: hidden;
 }
 .student-select-avatar.male { background: color-mix(in srgb, var(--boy) 70%, white); }
 .student-select-avatar.female { background: color-mix(in srgb, var(--girl) 70%, white); }
+
+/* 名字：正常单行显示，超长时才换行，不会挤压头像 */
+.student-select-info > span {
+  min-width: 0;
+  line-height: 1.3;
+  word-break: break-word;
+}
 
 /* ======= 辅助类 ======= */
 .text-center { text-align: center; }
