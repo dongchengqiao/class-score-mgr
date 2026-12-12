@@ -40,6 +40,19 @@ const OUT_NAME = 'SHA256SUMS.txt';
 /** 只对我们真正发布的产物算校验和 */
 const INCLUDE = /\.(exe|pkg|zip)$/i;
 
+/**
+ * 期望覆盖的产物类别（仅在 CI 汇总任务中启用，本地自测不检查）。
+ * 缺任何一类都说明「有构建任务的产物没被收集到」，清单会不完整，
+ * 与其发布一份有遗漏的清单让用户误判，不如直接失败。
+ * （v1.0.7 就踩过：清单只含 Windows exe，漏了 .pkg 与服务器版 .zip。）
+ */
+const EXPECT_CI = process.env.CSM_EXPECT_KINDS === '1';
+const REQUIRED_KINDS = [
+  { label: 'Windows 安装包/单文件版（.exe）', re: /-portable\.exe$/i },
+  { label: 'macOS 安装器（.pkg）', re: /-mac-[\w.-]+-[\w]+\.pkg$/i },
+  { label: '服务器版（.zip）', re: /class-score-mgr-[\d.]+\.zip$/i }
+];
+
 function main() {
   if (!fs.existsSync(DIST_DIR)) {
     console.error(`[失败] 产物目录不存在：${DIST_DIR}`);
@@ -60,6 +73,17 @@ function main() {
   if (entries.length === 0) {
     console.warn(`[跳过] ${DIST_DIR} 里没有可生成校验和的产物。`);
     return;
+  }
+
+  if (EXPECT_CI) {
+    const missing = REQUIRED_KINDS.filter(k => !entries.some(e => k.re.test(e.name)));
+    if (missing.length !== 0) {
+      console.error('[失败] 校验清单不完整，缺少以下类别的产物：');
+      for (const k of missing) console.error(`  ✗ ${k.label}`);
+      console.error(`  产物目录：${DIST_DIR}`);
+      console.error('  说明：各构建任务的产物没有被全部收集到，检查 download-artifact 的路径。');
+      process.exit(1);
+    }
   }
 
   const lines = [
